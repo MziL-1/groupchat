@@ -73,7 +73,7 @@
   - 代码块内 ` ```\n@codex\n``` ` 不算提及
   - `"@opencode 稿"` 不匹配 `"opencode-b"`（前缀不算）
   - `@all` → 全员（除发送者自己）
-  - envelope 含：`[GroupChat]`、发送者、`规则：` 三行规则原文（被 @ 才回应／回应开头写 @／改文件小步提交用 git）、最近 `min(10, history.length)` 条 `name: text`
+  - envelope 含：`[GroupChat]`、发送者、规则三行（固定原文：`1. 你在多人 agent 群聊中，只有被点名（@你的名字）时才回应。` / `2. 回应开头写清你要 @谁；没人点名你就不必回复。` / `3. 需要改文件时小步提交，用 git 解决与他人的冲突。`）、最近 `min(10, history.length)` 条 `name: text`
 - [ ] **Step 2:** FAIL → **Step 3:** 实现 → **Step 4:** PASS
 - [ ] **Step 5:** commit `feat: mention parsing + envelope`
 
@@ -96,7 +96,8 @@
 - Consumes: Task 2/3/4 全部签名
 - Produces:
   - `interface GroupAdapter { start(): Promise<void>; stop(): Promise<void>; deliver(member: Member, envelope: string, mode: "queue" | "steer"): Promise<void>; onReply(cb: (memberName: string, text: string) => void): void }`
-  - `class Hub { constructor(cfg: GroupConfig, adapters: Record<string, GroupAdapter>, history: History, budget: RoundBudget); humanSay(text: string): void; agentReply(memberName: string, text: string): void; notice: Array<{ level: "info" | "warn"; text: string }> }`
+  - `class Hub { constructor(cfg: GroupConfig, adapters: Record<string, GroupAdapter>, history: History, budget: RoundBudget); readonly cfg: GroupConfig; readonly budget: RoundBudget; humanSay(text: string): void; agentReply(memberName: string, text: string): void; steer(text: string): void; reload(cfg: GroupConfig): void; notice: Array<{ level: "info" | "warn"; text: string }> }`
+  - `humanSay` 开轮（`budget.openRound()`）并寻址投递；`steer` 只投递给被 @ 的成员（mode `"steer"`）、**不开新轮**；`reload` 换 cfg、为新增成员启适配器、为移除成员停适配器（适配器工厂由构造参数 `factory: (member: Member) => GroupAdapter | null` 提供）
 
 - [ ] **Step 1:** 失败测试（`FakeAdapter` 记录 deliver 调用，测试内手动触发 `onReply`）：
   - `humanSay("@all 开工")` → 两个 agent 成员各收到 1 次 deliver，history 追加 1 条 human 消息
@@ -130,8 +131,9 @@
 **Files:** Create: `src/panel/app.tsx` `src/panel/messageList.tsx` `src/panel/statusBar.tsx` `src/panel/input.tsx` `src/panel/commands.ts` `src/index.ts` · Test: `test/panel.test.ts`
 
 **Interfaces:**
-- Consumes: `Hub.humanSay` / `Hub.notice` / `Hub.budget.state()` / `GroupConfig.members`
-- Produces: `runPanel(hub: Hub, cfg: GroupConfig): void`；命令函数 `handleCommand(line: string, ctx: { hub: Hub; cfg: GroupConfig; history: History }): string | null`（返回回显文本，null 表示非命令）
+- Consumes: `Hub.humanSay` / `Hub.steer` / `Hub.reload` / `Hub.notice` / `Hub.budget.state()` / `Hub.cfg.members`
+- Produces: `runPanel(hub: Hub, configPath: string): void`；命令函数 `handleCommand(line: string, ctx: { hub: Hub; configPath: string; history: History }): string | null`（返回回显文本，null 表示非命令）
+- 命令语义：`/steer @x 文本` → `hub.steer("@x 文本")`；`/reload` → `loadConfig(ctx.configPath)` + `hub.reload(cfg)` 回显 `"已重载 N 名成员"`；`/status` → `hub.budget.state()`
 
 - [ ] **Step 1:** 失败测试（ink-testing-library）：渲染含消息流 + 状态栏 + `> `输入框；输入 `@codex hi` + 回车 → 调用 `hub.humanSay("@codex hi")`；`/members` 显示名册与类型；`/status` 显示 `RoundBudget.state()`；`/history 5` 输出最近 5 条；未知命令提示 `/help`；hub 的 `notice` 以 ⏸ 行出现
 - [ ] **Step 2:** FAIL → **Step 3:** 实现组件（消息按 `kind` 着色：human=青、agent=绿、system=黄；状态栏显示轮次 `used/max`）
