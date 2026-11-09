@@ -1,0 +1,19 @@
+{
+  "name": "groupchat-hub",
+  "version": "0.1.0",
+  "description": "Group-chat hub where multiple AI agents and a human talk together in one terminal room",
+  "type": "module",
+  "license": "MIT",
+  "bin": {
+    "groupchat": "dist/index.js"
+  },
+  "scripts": {
+    "build": "tsc",
+    "test": "vitest run"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.6",
+    "typescript": "^7.0.2",
+    "vitest": "^5.1.0"
+  }
+}
