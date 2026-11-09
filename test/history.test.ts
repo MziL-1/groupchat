@@ -1,0 +1,94 @@
+import {
+  appendFileSync,
+  existsSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { History, type GroupMessage } from "../src/history";
+
+let dir: string;
+
+beforeEach(() => {
+  dir = mkdtempSync(join(tmpdir(), "groupchat-history-"));
+});
+
+afterEach(() => {
+  rmSync(dir, { recursive: true, force: true });
+});
+
+function msg(id: string, text: string): GroupMessage {
+  return {
+    id,
+    ts: 1700000000000,
+    from: "alice",
+    to: ["bob"],
+    text,
+    kind: "agent",
+    round: null,
+  };
+}
+
+describe("History", () => {
+  it("last(2) returns the 2 most recent messages in append order", () => {
+    const history = new History(join(dir, "history.jsonl"));
+    history.append(msg("1", "first"));
+    history.append(msg("2", "second"));
+    history.append(msg("3", "third"));
+
+    const recent = history.last(2);
+    expect(recent.map((m) => m.id)).toEqual(["2", "3"]);
+    expect(recent[0]!.text).toBe("second");
+    expect(recent[1]!.text).toBe("third");
+  });
+
+  it("skips corrupted lines (invalid JSON) without throwing", () => {
+    const file = join(dir, "history.jsonl");
+    appendFileSync(file, `${JSON.stringify(msg("1", "ok"))}\n`);
+    appendFileSync(file, "{this is not valid json\n");
+    appendFileSync(file, `${JSON.stringify(msg("2", "fine"))}\n`);
+
+    const history = new History(file);
+    expect(() => history.all()).not.toThrow();
+    expect(history.all().map((m) => m.id)).toEqual(["1", "2"]);
+  });
+
+  it("last(100) returns all messages when fewer exist", () => {
+    const history = new History(join(dir, "history.jsonl"));
+    history.append(msg("1", "a"));
+    history.append(msg("2", "b"));
+
+    const all = history.last(100);
+    expect(all).toHaveLength(2);
+    expect(all.map((m) => m.id)).toEqual(["1", "2"]);
+  });
+
+  it("append persists each message as one JSON line on disk", () => {
+    const file = join(dir, "history.jsonl");
+    const history = new History(file);
+    history.append(msg("1", "hello"));
+    history.append(msg("2", "world"));
+
+    const lines = readFileSync(file, "utf8").trim().split("\n");
+    expect(lines).toHaveLength(2);
+    expect(JSON.parse(lines[0]!)).toEqual(msg("1", "hello"));
+    expect(JSON.parse(lines[1]!)).toEqual(msg("2", "world"));
+  });
+
+  it("history survives across instances (reads what a previous one wrote)", () => {
+    const file = join(dir, "history.jsonl");
+    new History(file).append(msg("1", "persisted"));
+
+    const reopened = new History(file);
+    expect(reopened.all().map((m) => m.id)).toEqual(["1"]);
+  });
+
+  it("all() returns [] for a history file that does not exist yet", () => {
+    const file = join(dir, "history.jsonl");
+    expect(existsSync(file)).toBe(false);
+    expect(new History(file).all()).toEqual([]);
+  });
+});
