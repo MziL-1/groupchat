@@ -82,7 +82,11 @@ export function loadConfig(path: string): GroupConfig {
           : DEFAULT_CODEX_COMMAND,
       dsh:
         typeof commands.dsh === "string" ? commands.dsh : DEFAULT_DSH_COMMAND,
-      dshArgs: Array.isArray(commands.dshArgs) ? [...commands.dshArgs] : [],
+      dshArgs:
+        Array.isArray(commands.dshArgs) &&
+        commands.dshArgs.every((a) => typeof a === "string")
+          ? [...commands.dshArgs]
+          : [],
     },
   };
 }

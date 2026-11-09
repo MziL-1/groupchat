@@ -40,6 +40,15 @@ describe("loadConfig", () => {
     expect(config.commands.dshArgs).toEqual([]);
   });
 
+  it("falls back to [] when dshArgs contains non-string entries", () => {
+    const path = writeConfig({
+      members: [],
+      commands: { dshArgs: [1, 2, {}] },
+    });
+    const config = loadConfig(path);
+    expect(config.commands.dshArgs).toEqual([]);
+  });
+
   it("throws on unknown member type", () => {
     const path = writeConfig({
       members: [{ name: "agent-x", type: "chatgpt" }],
