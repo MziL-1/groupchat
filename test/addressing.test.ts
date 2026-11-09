@@ -1,0 +1,136 @@
+import { describe, expect, it } from "vitest";
+import { buildEnvelope, parseMentions } from "../src/addressing";
+import type { GroupMessage } from "../src/history";
+import type { GroupConfig } from "../src/types";
+
+const RULE_1 = "1. 你在多人 agent 群聊中，只有被点名（@你的名字）时才回应。";
+const RULE_2 = "2. 回应开头写清你要 @谁；没人点名你就不必回复。";
+const RULE_3 = "3. 需要改文件时小步提交，用 git 解决与他人的冲突。";
+
+function makeCfg(contextHistoryCount = 10): GroupConfig {
+  return {
+    maxTurns: 5,
+    contextHistoryCount,
+    members: [
+      { name: "you", type: "human" },
+      { name: "codex", type: "codex" },
+      { name: "opencode-b", type: "opencode" },
+    ],
+    opencode: { baseUrl: "http://127.0.0.1:4096" },
+    commands: { codex: "codex", dsh: "dsh", dshArgs: [] },
+  };
+}
+
+function msg(from: string, text: string): GroupMessage {
+  return {
+    id: `${from}-${text}`,
+    ts: 1700000000000,
+    from,
+    to: ["bob"],
+    text,
+    kind: "agent",
+    round: null,
+  };
+}
+
+describe("parseMentions", () => {
+  it("matches an exact roster mention", () => {
+    expect(parseMentions("@codex 看下这个", ["codex", "opencode-b"])).toEqual([
+      "codex",
+    ]);
+  });
+
+  it("ignores mentions inside fenced code blocks", () => {
+    expect(parseMentions("```\n@codex\n```", ["codex"])).toEqual([]);
+    expect(
+      parseMentions("```js\n@codex\n```\n@opencode-b 看", [
+        "codex",
+        "opencode-b",
+      ]),
+    ).toEqual(["opencode-b"]);
+  });
+
+  it("never matches a roster name by prefix", () => {
+    expect(parseMentions("@opencode 稿", ["opencode-b"])).toEqual([]);
+    expect(parseMentions("@opencode 稿", ["opencode", "opencode-b"])).toEqual([
+      "opencode",
+    ]);
+  });
+
+  it("@all expands to the whole roster; the sender is excluded by the caller", () => {
+    const roster = ["you", "codex", "opencode-b"];
+    expect(parseMentions("@all 开工", roster)).toEqual(roster);
+    // parseMentions has no sender param — the hub (Task 5) drops `from` before delivering
+    expect(
+      parseMentions("@all 开工", roster).filter((m) => m !== "you"),
+    ).toEqual(["codex", "opencode-b"]);
+  });
+
+  it("returns [] when no roster member is mentioned", () => {
+    expect(parseMentions("收到，我先看看", ["codex", "opencode-b"])).toEqual([]);
+  });
+
+  it("collects multiple mentions in text order without duplicates", () => {
+    expect(
+      parseMentions("@codex @opencode-b @codex 开工", [
+        "codex",
+        "opencode-b",
+      ]),
+    ).toEqual(["codex", "opencode-b"]);
+  });
+});
+
+describe("buildEnvelope", () => {
+  it("contains [GroupChat], the sender, the three rules, and recent history lines", () => {
+    const history = [msg("alice", "first"), msg("bob", "second")];
+
+    const envelope = buildEnvelope("dave", "carol", history, makeCfg());
+
+    expect(envelope).toContain("[GroupChat]");
+    expect(envelope).toContain("carol"); // sender
+    expect(envelope).toContain("dave"); // recipient
+    expect(envelope).toContain(RULE_1);
+    expect(envelope).toContain(RULE_2);
+    expect(envelope).toContain(RULE_3);
+    expect(envelope).toContain("alice: first");
+    expect(envelope).toContain("bob: second");
+  });
+
+  it("keeps only the most recent min(10, history.length) messages", () => {
+    const texts = [
+      "alpha",
+      "bravo",
+      "charlie",
+      "delta",
+      "echo",
+      "foxtrot",
+      "golf",
+      "hotel",
+      "india",
+      "juliet",
+      "kilo",
+      "lima",
+    ];
+    const history = texts.map((t) => msg("alice", t));
+
+    const envelope = buildEnvelope("bob", "carol", history, makeCfg(10));
+
+    expect(envelope).toContain("alice: charlie"); // 3rd of the last 10
+    expect(envelope).toContain("alice: lima"); // newest
+    expect(envelope).not.toContain("alice: alpha"); // 11th from the end — dropped
+    expect(envelope).not.toContain("alice: bravo"); // 10th from the end — dropped
+  });
+
+  it("honors cfg.contextHistoryCount for the history window", () => {
+    const history = ["alpha", "bravo", "charlie", "delta", "echo"].map((t) =>
+      msg("alice", t),
+    );
+
+    const envelope = buildEnvelope("bob", "carol", history, makeCfg(3));
+
+    expect(envelope).toContain("alice: charlie");
+    expect(envelope).toContain("alice: echo");
+    expect(envelope).not.toContain("alice: alpha");
+    expect(envelope).not.toContain("alice: bravo");
+  });
+});
