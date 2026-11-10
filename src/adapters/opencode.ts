@@ -101,7 +101,11 @@ export class OpenCodeAdapter implements GroupAdapter {
       `${this.baseUrl}/api/event`,
       (ev) => this.handleEvent(ev),
       () => {
-        if (!this.stopped) this.onNotice("OpenCode SSE 连接异常");
+        if (this.stopped) return;
+        // 断连窗口：在途缓冲属于已丢失的流，清空它，让重连后从头
+        // 重放的 deltas 独占累积——否则同一消息的文本会被拼两遍。
+        this.pending.clear();
+        this.onNotice("OpenCode SSE 连接异常");
       },
     );
   }

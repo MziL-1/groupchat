@@ -178,6 +178,34 @@ describe("OpenCodeAdapter", () => {
     expect(replies).toEqual([["a", "只说一次"]]);
   });
 
+  it("断连时在途消息从头重放：onReply 恰好 1 次且文本不翻倍", async () => {
+    const { adapter, fake, replies, notices } = setup();
+    await adapter.start();
+
+    // 在途：deltas 已到、succeeded 未到，连接断开
+    fake.push("session.text.delta", {
+      sessionId: "s-a",
+      messageId: "m1",
+      text: "hi",
+    });
+    fake.push("session.text.delta", {
+      sessionId: "s-a",
+      messageId: "m1",
+      text: " there",
+    });
+    fake.fail(); // onError → 断连窗口内丢弃未完成的累积缓冲
+    expect(notices).toHaveLength(1);
+
+    // 工厂重连后把同一条消息的事件从头重放
+    fake.replay();
+    fake.push("session.execution.succeeded", {
+      sessionId: "s-a",
+      messageId: "m1",
+    });
+
+    expect(replies).toEqual([["a", "hi there"]]); // 不是 "hi therehi there"
+  });
+
   it("stop() 关闭 sse 连接", async () => {
     const { adapter, fake } = setup();
     await adapter.start();
