@@ -1,0 +1,228 @@
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { cleanup, render } from "ink-testing-library";
+import { createElement } from "react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { History } from "../src/history";
+import { Hub } from "../src/hub";
+import { App } from "../src/panel/app";
+import { handleCommand } from "../src/panel/commands";
+import { RoundBudget } from "../src/rounds";
+import type { GroupConfig, Member } from "../src/types";
+
+const YOU: Member = { name: "you", type: "human" };
+const CODEX: Member = { name: "codex", type: "codex" };
+
+function makeCfg(members: Member[]): GroupConfig {
+  return {
+    maxTurns: 5,
+    contextHistoryCount: 10,
+    members,
+    opencode: { baseUrl: "http://127.0.0.1:4096" },
+    commands: { codex: "codex", dsh: "dsh", dshArgs: [] },
+  };
+}
+
+const settle = (ms = 40): Promise<void> =>
+  new Promise((resolve) => setTimeout(resolve, ms));
+
+function count(haystack: string, needle: string): number {
+  return haystack.split(needle).length - 1;
+}
+
+interface Panel {
+  stdin: { write(data: string): unknown };
+  lastFrame: () => string | undefined;
+}
+
+let dir: string;
+let history: History;
+let hub: Hub;
+let configPath: string;
+let seq = 0;
+
+beforeEach(() => {
+  dir = mkdtempSync(join(tmpdir(), "groupchat-panel-"));
+  history = new History(join(dir, "history.jsonl"));
+  const cfg = makeCfg([YOU, CODEX]);
+  hub = new Hub(cfg, {}, history, new RoundBudget(cfg.maxTurns));
+  configPath = join(dir, "group.json");
+  writeFileSync(configPath, JSON.stringify(cfg), "utf8");
+});
+
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+  rmSync(dir, { recursive: true, force: true });
+});
+
+function seed(text: string, kind: "human" | "agent" = "human", from = "you"): void {
+  history.append({
+    id: `m-${++seq}`,
+    ts: Date.now(),
+    from,
+    to: [],
+    text,
+    kind,
+    round: 1,
+  });
+}
+
+const ctx = () => ({ hub, configPath, history });
+
+async function openPanel(): Promise<Panel> {
+  const panel = render(
+    createElement(App, { hub, configPath, history }),
+  ) as unknown as Panel;
+  await settle();
+  return panel;
+}
+
+async function typeLine(panel: Panel, text: string): Promise<void> {
+  panel.stdin.write(text);
+  await settle();
+  panel.stdin.write("\r");
+  await settle();
+}
+
+describe("handleCommand", () => {
+  it("returns null for a non-command line", () => {
+    expect(handleCommand("@codex hi", ctx())).toBeNull();
+  });
+
+  it("lists every command in /help", () => {
+    const out = handleCommand("/help", ctx());
+    expect(out).toContain("/status");
+    expect(out).toContain("/members");
+    expect(out).toContain("/history [n]");
+    expect(out).toContain("/reload");
+    expect(out).toContain("/steer @x 文本");
+  });
+
+  it("shows roster names and types for /members", () => {
+    const out = handleCommand("/members", ctx());
+    expect(out).toContain("名册 2 人");
+    expect(out).toContain("you (human)");
+    expect(out).toContain("codex (codex)");
+  });
+
+  it("shows RoundBudget.state() for /status", () => {
+    expect(handleCommand("/status", ctx())).toContain("0/5 · 未开始");
+    hub.budget.openRound();
+    hub.budget.charge();
+    expect(handleCommand("/status", ctx())).toContain("1/5 · 进行中");
+  });
+
+  it("returns the last n messages for /history n", () => {
+    for (let i = 1; i <= 7; i++) seed(`m${i}`);
+    const out = handleCommand("/history 5", ctx());
+    expect(out).toContain("m3");
+    expect(out).toContain("m7");
+    expect(out).not.toContain("m1");
+    expect(out).not.toContain("m2");
+    // no argument: falls back to the config history window (10)
+    expect(handleCommand("/history", ctx())).toContain("m1");
+  });
+
+  it("reloads config from disk for /reload", () => {
+    const next = makeCfg([YOU, CODEX, { name: "carol", type: "opencode" }]);
+    writeFileSync(configPath, JSON.stringify(next), "utf8");
+    const out = handleCommand("/reload", ctx());
+    expect(out).toBe("已重载 3 名成员");
+    expect(hub.cfg.members).toHaveLength(3);
+  });
+
+  it("reports a config error instead of throwing for /reload", () => {
+    rmSync(configPath);
+    const out = handleCommand("/reload", ctx());
+    expect(out).toContain("重载失败");
+    expect(hub.cfg.members).toHaveLength(2);
+  });
+
+  it("forwards /steer text to hub.steer without echoing the row", () => {
+    const spy = vi.spyOn(hub, "steer");
+    const out = handleCommand("/steer @codex hi", ctx());
+    expect(spy).toHaveBeenCalledWith("@codex hi");
+    expect(out).toBe("steer 已发送");
+    expect(out).not.toContain("@codex hi");
+    // hub.steer already appends the history row — exactly one copy exists
+    expect(history.last(1)[0]?.text).toBe("@codex hi");
+  });
+
+  it("hints at /help for an unknown command", () => {
+    expect(handleCommand("/bogus", ctx())).toContain("/help");
+  });
+});
+
+describe("panel", () => {
+  it("renders message flow, status bar and input", async () => {
+    seed("hello room");
+    const panel = await openPanel();
+    const frame = panel.lastFrame() ?? "";
+    expect(frame).toContain("you: hello room");
+    expect(frame).toContain("轮次 0/5");
+    expect(frame).toContain(">");
+  });
+
+  it("forwards typed input to hub.humanSay", async () => {
+    const spy = vi.spyOn(hub, "humanSay");
+    const panel = await openPanel();
+    await typeLine(panel, "@codex hi");
+    expect(spy).toHaveBeenCalledWith("@codex hi");
+    const frame = panel.lastFrame() ?? "";
+    expect(count(frame, "you: @codex hi")).toBe(1);
+  });
+
+  it("shows the roster for /members", async () => {
+    const panel = await openPanel();
+    await typeLine(panel, "/members");
+    const frame = panel.lastFrame() ?? "";
+    expect(frame).toContain("you (human)");
+    expect(frame).toContain("codex (codex)");
+  });
+
+  it("shows budget state for /status", async () => {
+    const panel = await openPanel();
+    await typeLine(panel, "/status");
+    expect(panel.lastFrame() ?? "").toContain("0/5 · 未开始");
+  });
+
+  it("outputs the last 5 messages for /history 5", async () => {
+    for (let i = 1; i <= 7; i++) seed(`m${i}`);
+    const panel = await openPanel();
+    await typeLine(panel, "/history 5");
+    const frame = panel.lastFrame() ?? "";
+    // flow already shows all 7; the command echo adds exactly m3..m7
+    expect(count(frame, "you: m3")).toBe(2);
+    expect(count(frame, "you: m7")).toBe(2);
+    expect(count(frame, "you: m1")).toBe(1);
+  });
+
+  it("hints at /help for an unknown command", async () => {
+    const panel = await openPanel();
+    await typeLine(panel, "/bogus");
+    expect(panel.lastFrame() ?? "").toContain("/help");
+  });
+
+  it("shows hub notices as ⏸ lines", async () => {
+    hub.notice.push({ level: "warn", text: "⏸ 轮次用完，等你发言" });
+    const panel = await openPanel();
+    expect(panel.lastFrame() ?? "").toContain("⏸ 轮次用完，等你发言");
+  });
+
+  it("drains notices pushed after mount on the next refresh", async () => {
+    const panel = await openPanel();
+    hub.notice.push({ level: "warn", text: "⏸ 后到的提示" });
+    await typeLine(panel, "/status");
+    expect(panel.lastFrame() ?? "").toContain("⏸ 后到的提示");
+  });
+
+  it("displays the /steer row exactly once plus its acknowledgment", async () => {
+    const panel = await openPanel();
+    await typeLine(panel, "/steer @codex hi");
+    const frame = panel.lastFrame() ?? "";
+    expect(count(frame, "@codex hi")).toBe(1);
+    expect(frame).toContain("steer 已发送");
+  });
+});

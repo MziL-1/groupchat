@@ -1,0 +1,133 @@
+import { useCallback, useEffect, useRef, useState } from "react";
+import { Box, render, useApp, useStdin } from "ink";
+import { History, type GroupMessage } from "../history.js";
+import type { Hub } from "../hub.js";
+import { PanelInput } from "./input.js";
+import { MessageList, type PanelRow } from "./messageList.js";
+import { StatusBar } from "./statusBar.js";
+import { handleCommand } from "./commands.js";
+
+/**
+ * JSONL group history shared by the hub (writer) and the panel (reader):
+ * `src/index.ts` builds its `History` on this path, `runPanel` builds a
+ * second instance over the same file — `History` is stateless over the
+ * file, so both sides see the same rows.
+ */
+export const HISTORY_FILE = "group-history.jsonl";
+
+/** How often the panel re-reads history + notices for agent replies. */
+const REFRESH_MS = 100;
+
+function toRow(message: GroupMessage): PanelRow {
+  return { kind: message.kind, from: message.from, text: message.text };
+}
+
+function noticeRow(notice: { text: string }): PanelRow {
+  return { kind: "system", text: notice.text };
+}
+
+export interface AppProps {
+  hub: Hub;
+  configPath: string;
+  history: History;
+}
+
+/**
+ * The terminal panel: message flow (colored by kind), round-budget status
+ * bar, `> ` input, slash commands.
+ *
+ * The message flow is an incremental view over two append-only sources:
+ * the JSONL history file and `hub.notice`. Cursors track how much of each
+ * has been shown; a 100ms poll picks up agent replies and notices created
+ * by adapters, and every submit refreshes immediately so command output
+ * lands in order: side-effect rows first, the command echo last.
+ */
+export function App({ hub, configPath, history }: AppProps) {
+  const [rows, setRows] = useState<PanelRow[]>([]);
+  const cursor = useRef({ messages: 0, notices: 0 });
+
+  const refresh = useCallback(() => {
+    const messages = history.all();
+    const notices = hub.notice.slice(cursor.current.notices);
+    const fresh = messages.slice(cursor.current.messages);
+    cursor.current.messages = messages.length;
+    cursor.current.notices += notices.length;
+    const added = [...fresh.map(toRow), ...notices.map(noticeRow)];
+    if (added.length > 0) {
+      setRows((prev) => [...prev, ...added]);
+    }
+  }, [history, hub]);
+
+  useEffect(() => {
+    refresh(); // initial load: history written before the panel opened
+    const timer = setInterval(refresh, REFRESH_MS);
+    return () => clearInterval(timer);
+  }, [refresh]);
+
+  const handleSubmit = useCallback(
+    (raw: string) => {
+      const line = raw.trim();
+      if (line === "") return;
+      const echo = handleCommand(line, { hub, configPath, history });
+      if (echo === null) {
+        hub.humanSay(line);
+        refresh();
+      } else {
+        // rows from the command's side effects first, echo last
+        refresh();
+        setRows((prev) => [...prev, { kind: "system", text: echo }]);
+      }
+    },
+    [hub, configPath, history, refresh],
+  );
+
+  // Piped / non-TTY stdin: raw mode is unavailable (ink would throw in
+  // useInput), so read line-buffered chunks directly — every complete line
+  // is submitted through the same handler <PanelInput> uses. When the pipe
+  // closes there is no more input possible: flush the last line, let React
+  // render it, then exit (ink then writes its final frame).
+  const { isRawModeSupported, stdin } = useStdin();
+  const { exit, waitUntilRenderFlush } = useApp();
+  useEffect(() => {
+    if (isRawModeSupported) return;
+    let pending = "";
+    const flush = (line: string) => {
+      if (line.trim() !== "") handleSubmit(line);
+    };
+    const onData = (chunk: string | Buffer) => {
+      pending += chunk.toString();
+      const lines = pending.split(/\r\n|\r|\n/);
+      pending = lines.pop() ?? "";
+      for (const line of lines) flush(line);
+    };
+    const onEnd = () => {
+      flush(pending);
+      pending = "";
+      void waitUntilRenderFlush().then(exit);
+    };
+    stdin.on("data", onData);
+    stdin.on("end", onEnd);
+    return () => {
+      stdin.removeListener("data", onData);
+      stdin.removeListener("end", onEnd);
+    };
+  }, [isRawModeSupported, stdin, handleSubmit, exit, waitUntilRenderFlush]);
+
+  return (
+    <Box flexDirection="column">
+      <MessageList rows={rows} />
+      <StatusBar hub={hub} />
+      <PanelInput onSubmit={handleSubmit} />
+    </Box>
+  );
+}
+
+/** Start the interactive panel. Returns nothing — the process stays alive. */
+export function runPanel(hub: Hub, configPath: string): void {
+  render(
+    <App hub={hub} configPath={configPath} history={new History(HISTORY_FILE)} />,
+    // Piped output can't do cursor-redraw (ink would defer every frame until
+    // unmount); debug mode writes each frame as it renders instead.
+    { debug: !process.stdout.isTTY },
+  );
+}
