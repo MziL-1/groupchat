@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 import { existsSync } from "node:fs";
 import type { GroupAdapter } from "./adapters/adapter.js";
+import { CodexAdapter } from "./adapters/codex.js";
 import { DshAdapter } from "./adapters/dsh.js";
 import { OpenCodeAdapter } from "./adapters/opencode.js";
 import { loadConfig } from "./config.js";
@@ -33,9 +34,10 @@ const history = new History(HISTORY_FILE);
 let hub: Hub | null = null;
 
 /**
- * Build the adapter for one roster member: `dsh` (DeepSeek Harness CLI) and
- * `opencode` are live; everything else — `codex` until Task 9, unknown types
- * — returns `null` and keeps the hub's warn-degrade path (humans never warn).
+ * Build the adapter for one roster member: `dsh` (DeepSeek Harness CLI),
+ * `opencode`, and `codex` (fixture-tested, pending live verification) are
+ * wired; everything else — unknown types — returns `null` and keeps the hub's
+ * warn-degrade path (humans never warn).
  * Reads the live config through `hub.cfg`, so a panel reload swaps command
  * paths too, and funnels adapter notices into `hub.notice`.
  */
@@ -45,6 +47,11 @@ function adapterFor(member: Member): GroupAdapter | null {
     hub?.notice.push({ level: "warn", text });
   };
   switch (member.type) {
+    case "codex":
+      return new CodexAdapter({
+        codex: liveCfg.commands.codex,
+        onNotice,
+      });
     case "dsh":
       return new DshAdapter({
         dsh: liveCfg.commands.dsh,

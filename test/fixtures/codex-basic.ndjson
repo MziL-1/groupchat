@@ -1,0 +1,7 @@
+// [BLOCKED] 真机格式待 codex 额度恢复后核对
+{"type":"thread.started","thread_id":"0199a213-81c0-7800-8aa1-bbab2a035a53"}
+{"type":"turn.started"}
+{"type":"item.started","item":{"id":"item_0","type":"reasoning","text":"用户在群聊里发来一句话，我需要回应。"}}
+{"type":"item.completed","item":{"id":"item_0","type":"reasoning","text":"用户在群聊里发来一句话，我需要回应。"}}
+{"type":"item.completed","item":{"id":"item_1","type":"agent_message","text":"收到，我是 codex，群里第 1 条消息已读。"}}
+{"type":"turn.completed","usage":{"input_tokens":24763,"cached_input_tokens":24448,"output_tokens":122,"reasoning_output_tokens":0}}
