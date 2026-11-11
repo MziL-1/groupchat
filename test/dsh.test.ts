@@ -1,11 +1,13 @@
 import type { ChildProcess } from "node:child_process";
+import { EventEmitter } from "node:events";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
+import { buildEnvelope } from "../src/addressing";
 import { cmdInvocation, spawnCli, type SpawnFn } from "../src/adapters/cli";
 import { DshAdapter } from "../src/adapters/dsh";
-import { History } from "../src/history";
+import { History, type GroupMessage } from "../src/history";
 import { Hub } from "../src/hub";
 import { RoundBudget } from "../src/rounds";
 import type { GroupConfig, Member } from "../src/types";
@@ -31,26 +33,59 @@ interface FakeSpawn {
   emitStdout(text: string): void;
   emitStderr(text: string): void;
   emitClose(code: number): void;
+  /** 每次 spawn 收到的 stdin 写入（按写入次数分段）。 */
+  stdinWrites(): string[];
+  /** stdin 是否收到过 end()（信封写完即关闭）。 */
+  stdinEnded(): boolean;
 }
 
 /**
  * 假 spawn（注入 spawnCli）：记录 cmd+args，由测试手动投喂输出行并
  * 关闭进程——完全确定性，无真实子进程。`hang` 模式下 kill() 不会
- * 让进程退出，只有 spawnCli 自身的超时逻辑能解围。
+ * 让进程退出，只有 spawnCli 自身的超时逻辑能解围。stdin 是真
+ * EventEmitter（无监听的 'error' 会像真实流一样抛出），`stdinError`
+ * 模拟进程已死时的 EPIPE（同步抛 / 异步 emit）。
  */
-function createFakeSpawn(opts: { hang?: boolean } = {}): FakeSpawn {
+function createFakeSpawn(
+  opts: { hang?: boolean; stdinError?: "sync" | "async" } = {},
+): FakeSpawn {
   const calls: Array<{ file: string; args: string[] }> = [];
   let killed = false;
   let stdoutCbs: Array<(chunk: Buffer | string) => void> = [];
   let stderrCbs: Array<(chunk: Buffer | string) => void> = [];
   let closeCbs: Array<(code: number | null) => void> = [];
+  let stdinWrites: string[] = [];
+  let stdinEnded = false;
 
   const spawnFn: SpawnFn = (file, args) => {
     calls.push({ file, args: [...args] });
     stdoutCbs = [];
     stderrCbs = [];
     closeCbs = [];
+    stdinWrites = [];
+    stdinEnded = false;
+
+    const stdinEmitter = new EventEmitter();
+    const stdin = Object.assign(stdinEmitter, {
+      write(chunk: Buffer | string): boolean {
+        if (opts.stdinError === "sync") {
+          throw new Error("EPIPE: write after child exit");
+        }
+        stdinWrites.push(chunk.toString());
+        return true;
+      },
+      end(): void {
+        stdinEnded = true;
+        if (opts.stdinError === "async") {
+          queueMicrotask(() =>
+            stdinEmitter.emit("error", new Error("EPIPE: write after child exit")),
+          );
+        }
+      },
+    });
+
     const child = {
+      stdin,
       stdout: {
         on(event: string, cb: (chunk: Buffer | string) => void): void {
           if (event === "data") stdoutCbs.push(cb);
@@ -79,6 +114,8 @@ function createFakeSpawn(opts: { hang?: boolean } = {}): FakeSpawn {
     emitStdout: (text) => stdoutCbs.forEach((cb) => cb(text)),
     emitStderr: (text) => stderrCbs.forEach((cb) => cb(text)),
     emitClose: (code) => closeCbs.forEach((cb) => cb(code)),
+    stdinWrites: () => stdinWrites,
+    stdinEnded: () => stdinEnded,
   };
 }
 
@@ -110,7 +147,7 @@ function setup(opts: {
 }
 
 describe("DshAdapter.deliver", () => {
-  it("首次投递：模板无 --session-id，结束后提取并写回会话 ID", async () => {
+  it("首次投递：模板无 --session-id，信封走 stdin，argv 只含字面量 '-'", async () => {
     const { adapter, member, spawn } = setup();
 
     const pending = adapter.deliver(member, "群聊信封内容", "queue");
@@ -124,10 +161,14 @@ describe("DshAdapter.deliver", () => {
       "--json",
       "--approval-policy",
       "never",
-      "群聊信封内容",
+      "-",
     ]);
     expect(spawn.calls[0]!.args).not.toContain("--session-id");
+    // 多行信封绝不进 argv —— cmd.exe 会在第一个换行处截断
+    expect(spawn.calls[0]!.args.some((a) => a.includes("\n"))).toBe(false);
     expect(member.sessionId).toBe(SESSION_ID);
+    expect(spawn.stdinWrites()).toEqual(["群聊信封内容"]);
+    expect(spawn.stdinEnded()).toBe(true);
   });
 
   it("二次投递：参数含 --session-id <sid>（续写同一会话）", async () => {
@@ -149,8 +190,9 @@ describe("DshAdapter.deliver", () => {
       SESSION_ID,
       "--approval-policy",
       "never",
-      "第二次信封",
+      "-",
     ]);
+    expect(spawn.calls[1]!.args.some((a) => a.includes("\n"))).toBe(false);
   });
 
   it("cfg.commands.dshArgs 附加在 headless 之后", async () => {
@@ -169,8 +211,67 @@ describe("DshAdapter.deliver", () => {
       "--json",
       "--approval-policy",
       "never",
-      "信封",
+      "-",
     ]);
+  });
+
+  it("信封经 stdin 送达：多行信封（含规则行）逐字节完整，argv 无换行", async () => {
+    const { adapter, member, spawn } = setup();
+    const messages: GroupMessage[] = [
+      {
+        id: "m1",
+        ts: 1,
+        from: "you",
+        to: ["dsh"],
+        text: 'he said "hi" & more',
+        kind: "human",
+        round: 1,
+      },
+    ];
+    const config: GroupConfig = {
+      maxTurns: 5,
+      contextHistoryCount: 10,
+      members: [member, { name: "you", type: "human" }],
+      opencode: { baseUrl: "http://127.0.0.1:4096" },
+      commands: { codex: "codex", dsh: DSH_CMD, dshArgs: [] },
+    };
+    const envelope = buildEnvelope("dsh", "you", messages, config);
+    expect(envelope.split("\n").length).toBeGreaterThan(5); // 真·多行
+    expect(envelope).toContain("规则:");
+
+    const pending = adapter.deliver(member, envelope, "queue");
+    playFixture(spawn);
+    await pending;
+
+    const argv = spawn.calls[0]!.args;
+    expect(argv[argv.length - 1]).toBe("-");
+    expect(argv.some((a) => a.includes("\n"))).toBe(false);
+    // 逐字节完整：单次写入 = 整条信封，随后 stdin 关闭
+    expect(spawn.stdinWrites()).toEqual([envelope]);
+    expect(spawn.stdinEnded()).toBe(true);
+  });
+
+  it("进程已死时 stdin 同步 EPIPE —— 被吞掉，投递照常完成", async () => {
+    const spawn = createFakeSpawn({ stdinError: "sync" });
+    const { adapter, member, replies } = setup({ spawn });
+
+    const pending = adapter.deliver(member, "信封", "queue");
+    playFixture(spawn);
+    await pending;
+
+    expect(replies).toHaveLength(1);
+  });
+
+  it("stdin 异步 EPIPE 事件被吞掉（无监听的 'error' 会炸，故此为真验证）", async () => {
+    const spawn = createFakeSpawn({ stdinError: "async" });
+    const { adapter, member, replies } = setup({ spawn });
+
+    const pending = adapter.deliver(member, "信封", "queue");
+    playFixture(spawn);
+    await pending;
+    await new Promise((resolve) => setImmediate(resolve)); // 让 error 微任务真正执行
+
+    expect(replies).toHaveLength(1);
   });
 
   it("fixture 播完触发恰好 1 次 onReply（取 final.text）", async () => {

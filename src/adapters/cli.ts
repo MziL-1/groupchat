@@ -5,6 +5,12 @@ export interface SpawnCliOptions {
   timeoutMs: number;
   /** Called once per complete output line (stdout and stderr both feed it). */
   onLine: (l: string) => void;
+  /**
+   * Written verbatim to the child's stdin, then stdin is closed. The
+   * transport for any payload with embedded newlines: `cmd.exe` truncates
+   * an argument at the first `\n`, so multi-line text must never ride argv.
+   */
+  stdin?: string;
 }
 
 export interface SpawnCliResult {
@@ -44,9 +50,9 @@ function cmdArg(arg: string): string {
  * quoted. Verified against the real `dsh.cmd` on this machine; everything
  * else passes through untouched.
  *
- * Known limitation (flagged in task-8 report): `cmd.exe` truncates an
- * argument at the first embedded newline, so multi-line payloads do not
- * survive this hop intact.
+ * Arguments must stay single-line: `cmd.exe` truncates an `/c` command at
+ * the first embedded newline. Multi-line payloads travel on stdin instead
+ * (`SpawnCliOptions.stdin`) — see `DshAdapter`'s `-` task argument.
  */
 export function cmdInvocation(
   file: string,
@@ -73,7 +79,8 @@ const systemSpawn: SpawnFn = (file, args) => {
  * Generic subprocess wrapper: spawn `cmd` with `args`, stream stdout and
  * stderr to `opts.onLine` one line at a time (chunks are stitched across
  * `data` events, `\r` stripped, a trailing partial line flushed on close),
- * and resolve once the process exits.
+ * and resolve once the process exits. When `opts.stdin` is given it is
+ * written verbatim and the child's stdin closed.
  *
  * A `timeoutMs` expiry kills the child and resolves
  * `{code: -1, timedOut: true}` immediately — it does not wait for a
@@ -132,6 +139,21 @@ export async function spawnCli(
       }
       finish(code ?? -1);
     });
+
+    if (opts.stdin !== undefined && child.stdin) {
+      // A child that already exited (or is killed by the timeout racing
+      // this write) rejects the write with EPIPE — once synchronously,
+      // once as an async 'error' event. Both are swallowed: the delivery
+      // outcome comes from `close`/timeout either way, and an unhandled
+      // 'error' would take the whole process down.
+      child.stdin.on("error", () => {});
+      try {
+        child.stdin.write(opts.stdin);
+        child.stdin.end();
+      } catch {
+        // process already gone
+      }
+    }
 
     timer = setTimeout(() => {
       timedOut = true;

@@ -47,11 +47,17 @@ function errorMessage(reason: unknown): string | null {
  * DeepSeek Harness adapter — the CLI-backed `GroupAdapter`.
  *
  * One `dsh headless` subprocess per delivery
- * (`headless [dshArgs…] --json [--session-id <sid>] --approval-policy never
- * "<envelope>"`): the first delivery has no `--session-id`, every later
- * delivery resumes the session whose id the `session`/`final` events reported —
- * written back into `member.sessionId`, which is the roster record the hub
- * passes in, so the next turn picks it up.
+ * (`headless [dshArgs…] --json [--session-id <sid>] --approval-policy never -`):
+ * the task argument is the literal `-` (dsh reads the task from stdin, per
+ * `dsh headless --help`) and the full multi-line envelope is written to the
+ * child's stdin, then stdin closed — argv cannot carry it, because `cmd.exe`
+ * truncates an argument at the first embedded newline and the envelope is
+ * always multi-line (rules + history).
+ *
+ * The first delivery has no `--session-id`; every later delivery resumes the
+ * session whose id the `session`/`final` events reported — written back into
+ * `member.sessionId`, which is the roster record the hub passes in, so the
+ * next turn picks it up.
  *
  * When the process finishes, the last `final` event's `text` is the agent's
  * answer and triggers exactly one `onReply` (an error `final` still replies —
@@ -89,9 +95,12 @@ export class DshAdapter implements GroupAdapter {
     envelope: string,
     _mode: "queue" | "steer",
   ): Promise<void> {
+    // `-` = task text comes from stdin (documented in `dsh headless --help`);
+    // the envelope rides stdin below because cmd.exe would truncate a
+    // multi-line argument at its first newline.
     const args = ["headless", ...this.dshArgs, "--json"];
     if (member.sessionId) args.push("--session-id", member.sessionId);
-    args.push("--approval-policy", "never", envelope);
+    args.push("--approval-policy", "never", "-");
 
     // Collected, not narrowed live: the lines arrive from the spawn seam's
     // callbacks while `spawnCli` is still running.
@@ -102,6 +111,7 @@ export class DshAdapter implements GroupAdapter {
       args,
       {
         timeoutMs: this.timeoutMs,
+        stdin: envelope,
         onLine: (line) => {
           const event = parseEvent(line);
           if (event) events.push(event);
