@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { buildEnvelope } from "../src/addressing";
-import { cmdInvocation, spawnCli, type SpawnFn } from "../src/adapters/cli";
+import { cmdInvocation, spawnCli, type KillTreeFn, type SpawnFn } from "../src/adapters/cli";
 import { DshAdapter } from "../src/adapters/dsh";
 import { History, type GroupMessage } from "../src/history";
 import { Hub } from "../src/hub";
@@ -25,6 +25,24 @@ const STDERR_LINES = FIXTURE.filter((line) => !line.startsWith("{"));
 
 const SESSION_ID = "session-1abe2830-cffa-425e-b0ce-91a658f5fba5";
 const DSH_CMD = "E:\\DeepSeek Harness\\resources\\runtime\\cli\\bin\\dsh.cmd";
+
+/** 假子进程的 pid；超时路径的树杀断言以它为参数匹配。 */
+const FAKE_PID = 424242;
+
+/**
+ * 在 `fn` 期间把 `process.platform` 强制成 `p`，结束后恢复原描述符。
+ * `platform` 是可配置的数据属性（无 getter），故用 defineProperty ——
+ * `vi.spyOn(process, "platform", "get")` 对数据属性无效。
+ */
+async function withPlatform<T>(p: NodeJS.Platform, fn: () => Promise<T>): Promise<T> {
+  const original = Object.getOwnPropertyDescriptor(process, "platform")!;
+  Object.defineProperty(process, "platform", { ...original, value: p });
+  try {
+    return await fn();
+  } finally {
+    Object.defineProperty(process, "platform", original);
+  }
+}
 
 interface FakeSpawn {
   spawnFn: SpawnFn;
@@ -85,6 +103,7 @@ function createFakeSpawn(
     });
 
     const child = {
+      pid: FAKE_PID,
       stdin,
       stdout: {
         on(event: string, cb: (chunk: Buffer | string) => void): void {
@@ -130,6 +149,8 @@ function setup(opts: {
   dshArgs?: string[];
   timeoutMs?: number;
   spawn?: FakeSpawn;
+  /** 注入树杀 seam：单测绝不触发真实 taskkill。 */
+  killTree?: KillTreeFn;
 } = {}) {
   const spawn = opts.spawn ?? createFakeSpawn();
   const notices: string[] = [];
@@ -140,6 +161,7 @@ function setup(opts: {
     timeoutMs: opts.timeoutMs ?? 60_000,
     onNotice: (text) => notices.push(text),
     spawnFn: spawn.spawnFn,
+    killTree: opts.killTree,
   });
   adapter.onReply((name, text) => replies.push([name, text]));
   const member: Member = { name: "dsh", type: "dsh" };
@@ -287,16 +309,19 @@ describe("DshAdapter.deliver", () => {
     expect(notices.some((t) => t.includes("no API key"))).toBe(true);
   });
 
-  it("超时（timeoutMs=10）：kill 生效、onNotice 告警、投递不挂起", async () => {
+  it("超时（timeoutMs=10）：树杀走注入 seam、onNotice 告警、投递不挂起", async () => {
     const spawn = createFakeSpawn({ hang: true });
+    const killTree = vi.fn();
     const { adapter, member, notices, replies } = setup({
       timeoutMs: 10,
       spawn,
+      killTree,
     });
 
     await adapter.deliver(member, "信封", "queue"); // 不设超时将永远不返回
 
-    expect(spawn.wasKilled()).toBe(true);
+    expect(killTree).toHaveBeenCalledTimes(1);
+    expect(killTree).toHaveBeenCalledWith(FAKE_PID);
     expect(notices.some((t) => t.includes("超时"))).toBe(true);
     expect(replies).toHaveLength(0);
   });
@@ -313,6 +338,7 @@ describe("DshAdapter.deliver", () => {
         dsh: DSH_CMD,
         timeoutMs: 10,
         spawnFn: spawn.spawnFn,
+        killTree: () => {}, // 单测不触发真实 taskkill
         onNotice: (text) => hub.notice.push({ level: "warn", text }),
       });
       const config: GroupConfig = {
@@ -372,18 +398,59 @@ describe("spawnCli", () => {
     ]);
   });
 
-  it("超时 kill 子进程并返回 {code:-1, timedOut:true}", async () => {
+  it("超时：win32 走树杀（killTree(child.pid)），不再只 kill 包装层", async () => {
     const fake = createFakeSpawn({ hang: true });
+    const killTree = vi.fn();
 
-    const result = await spawnCli(
-      DSH_CMD,
-      ["headless"],
-      { timeoutMs: 10, onLine: () => {} },
-      fake.spawnFn,
+    await withPlatform("win32", () =>
+      spawnCli(
+        DSH_CMD,
+        ["headless"],
+        { timeoutMs: 10, onLine: () => {}, killTree },
+        fake.spawnFn,
+      ),
+    );
+
+    expect(killTree).toHaveBeenCalledTimes(1);
+    expect(killTree).toHaveBeenCalledWith(FAKE_PID);
+    expect(fake.wasKilled()).toBe(false); // 树杀接管，不再打直接子进程
+  });
+
+  it("超时：树杀抛异常也不炸——仍如期 resolve {code:-1, timedOut:true}", async () => {
+    const fake = createFakeSpawn({ hang: true });
+    const killTree = vi.fn(() => {
+      throw new Error("taskkill exploded");
+    });
+
+    const result = await withPlatform("win32", () =>
+      spawnCli(
+        DSH_CMD,
+        ["headless"],
+        { timeoutMs: 10, onLine: () => {}, killTree },
+        fake.spawnFn,
+      ),
+    );
+
+    expect(result).toEqual({ code: -1, timedOut: true });
+    expect(killTree).toHaveBeenCalledWith(FAKE_PID);
+  });
+
+  it("超时：非 win32 仍走普通 child.kill()，树杀 seam 不被调用", async () => {
+    const fake = createFakeSpawn({ hang: true });
+    const killTree = vi.fn();
+
+    const result = await withPlatform("linux", () =>
+      spawnCli(
+        DSH_CMD,
+        ["headless"],
+        { timeoutMs: 10, onLine: () => {}, killTree },
+        fake.spawnFn,
+      ),
     );
 
     expect(result).toEqual({ code: -1, timedOut: true });
     expect(fake.wasKilled()).toBe(true);
+    expect(killTree).not.toHaveBeenCalled();
   });
 });
 

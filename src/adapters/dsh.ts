@@ -1,6 +1,6 @@
 import type { Member } from "../types.js";
 import type { GroupAdapter } from "./adapter.js";
-import { spawnCli, type SpawnFn } from "./cli.js";
+import { spawnCli, type KillTreeFn, type SpawnFn } from "./cli.js";
 
 /** Default per-delivery kill deadline: LLM turns are slow, but bounded. */
 const DEFAULT_TIMEOUT_MS = 120_000;
@@ -15,6 +15,8 @@ export interface DshAdapterOptions {
   onNotice: (text: string) => void;
   /** Spawn seam — tests inject a fake; production uses the real spawn. */
   spawnFn?: SpawnFn;
+  /** Tree-kill seam for the win32 timeout path; defaults to `taskkill /T /F`. */
+  killTree?: KillTreeFn;
 }
 
 /** Parse one NDJSON event line; non-JSON diagnostics (stderr) return null. */
@@ -70,6 +72,7 @@ export class DshAdapter implements GroupAdapter {
   private readonly timeoutMs: number;
   private readonly onNotice: (text: string) => void;
   private readonly spawnFn?: SpawnFn;
+  private readonly killTree?: KillTreeFn;
   private cb: ((memberName: string, text: string) => void) | null = null;
 
   constructor(opts: DshAdapterOptions) {
@@ -78,6 +81,7 @@ export class DshAdapter implements GroupAdapter {
     this.timeoutMs = opts.timeoutMs ?? DEFAULT_TIMEOUT_MS;
     this.onNotice = opts.onNotice;
     this.spawnFn = opts.spawnFn;
+    this.killTree = opts.killTree;
   }
 
   /** Hub calls this on attach; dsh runs per delivery, nothing to boot. */
@@ -112,6 +116,7 @@ export class DshAdapter implements GroupAdapter {
       {
         timeoutMs: this.timeoutMs,
         stdin: envelope,
+        killTree: this.killTree,
         onLine: (line) => {
           const event = parseEvent(line);
           if (event) events.push(event);

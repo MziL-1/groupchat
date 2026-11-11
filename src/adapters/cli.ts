@@ -11,6 +11,11 @@ export interface SpawnCliOptions {
    * an argument at the first `\n`, so multi-line text must never ride argv.
    */
   stdin?: string;
+  /**
+   * Tree-kill seam used on the win32 timeout path (tests inject a fake;
+   * production defaults to `systemKillTree`). See `KillTreeFn`.
+   */
+  killTree?: KillTreeFn;
 }
 
 export interface SpawnCliResult {
@@ -24,6 +29,35 @@ export interface SpawnCliResult {
  * the fourth parameter is optional.
  */
 export type SpawnFn = (file: string, args: string[]) => ChildProcess;
+
+/**
+ * Kill an entire process tree rooted at `pid`. On Windows `child.kill()`
+ * only terminates the direct child — here `cmd.exe`, which merely wraps
+ * the real process (a `.cmd` launcher spawns its payload as a *child* of
+ * cmd.exe and waits on it). Without a tree kill the timed-out grandchild
+ * is orphaned forever, holding the inherited stdout pipe so `close` never
+ * fires. Implementations must be non-blocking and must not throw.
+ */
+export type KillTreeFn = (pid: number) => void;
+
+/**
+ * Production tree kill: `taskkill /pid <pid> /T /F` — `/T` walks the child
+ * tree, `/F` force-terminates. Spawned detached from our stdio with an
+ * `error` listener and `unref()`, so it can never write to the pipes we
+ * read, never crash on a missing binary, and never keep the event loop (or
+ * the settle) alive. Any synchronous `spawn` failure is swallowed here.
+ */
+const systemKillTree: KillTreeFn = (pid) => {
+  try {
+    const killer = spawn("taskkill", ["/pid", String(pid), "/T", "/F"], {
+      stdio: "ignore",
+    });
+    killer.on("error", () => {}); // taskkill absent/failed — nothing to do
+    killer.unref();
+  } catch {
+    // spawn itself threw (e.g. bad pid) — the kill path must never throw
+  }
+};
 
 /**
  * Format one argument for the `cmd.exe` command line. Flag/path/id-like
@@ -97,6 +131,7 @@ export async function spawnCli(
     let timedOut = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
     const streams = { stdout: "", stderr: "" };
+    const killTree: KillTreeFn = opts.killTree ?? systemKillTree;
 
     const finish = (code: number): void => {
       if (settled) return;
@@ -158,9 +193,16 @@ export async function spawnCli(
     timer = setTimeout(() => {
       timedOut = true;
       try {
-        child.kill();
+        if (process.platform === "win32" && typeof child.pid === "number") {
+          // The direct child is only the cmd.exe wrapper; kill the whole
+          // tree so the real dsh grandchild cannot outlive the timeout
+          // (it would hold the inherited stdout pipe and leak forever).
+          killTree(child.pid);
+        } else {
+          child.kill();
+        }
       } catch {
-        // already gone
+        // already gone / kill seam threw — never block or fail the settle
       }
       finish(-1);
     }, opts.timeoutMs);
