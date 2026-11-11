@@ -1,0 +1,146 @@
+import { spawn, type ChildProcess, type SpawnOptions } from "node:child_process";
+
+export interface SpawnCliOptions {
+  /** Kill deadline for the subprocess; expiry resolves `{timedOut: true}`. */
+  timeoutMs: number;
+  /** Called once per complete output line (stdout and stderr both feed it). */
+  onLine: (l: string) => void;
+}
+
+export interface SpawnCliResult {
+  code: number;
+  timedOut: boolean;
+}
+
+/**
+ * Spawn seam: tests inject a fake, production uses `systemSpawn`.
+ * Keeps the documented `spawnCli(cmd, args, opts)` call shape intact —
+ * the fourth parameter is optional.
+ */
+export type SpawnFn = (file: string, args: string[]) => ChildProcess;
+
+/**
+ * Format one argument for the `cmd.exe` command line. Flag/path/id-like
+ * tokens (`headless`, `--json`, `E:\repo`) stay bare; anything else is
+ * quoted and escaped per MSVCRT (CommandLineToArgvW) rules: embedded
+ * quotes get a backslash after doubling the backslashes preceding them,
+ * trailing backslashes are doubled so they cannot eat the closing quote.
+ */
+const BARE_SAFE = /^[A-Za-z0-9._:\\/-]+$/;
+
+function cmdArg(arg: string): string {
+  if (arg.length > 0 && BARE_SAFE.test(arg)) return arg;
+  const escaped = arg
+    .replace(/(\\*)"/g, (_m, backslashes: string) => backslashes + backslashes + '\\"')
+    .replace(/(\\+)$/, (backslashes) => backslashes + backslashes);
+  return `"${escaped}"`;
+}
+
+/**
+ * Build the real spawn invocation for `cmd`. On Windows a `.cmd`/`.bat`
+ * launcher cannot be spawned directly (Node refuses since the CVE-2024-27980
+ * fix), so it runs through `cmd.exe /d /s /c` with the whole command line as
+ * one outer-quoted operand — batch file and every argument individually
+ * quoted. Verified against the real `dsh.cmd` on this machine; everything
+ * else passes through untouched.
+ *
+ * Known limitation (flagged in task-8 report): `cmd.exe` truncates an
+ * argument at the first embedded newline, so multi-line payloads do not
+ * survive this hop intact.
+ */
+export function cmdInvocation(
+  file: string,
+  args: string[],
+): { file: string; args: string[]; options: SpawnOptions } {
+  const isBatch = /\.(cmd|bat)$/i.test(file);
+  if (process.platform !== "win32" || !isBatch) {
+    return { file, args, options: {} };
+  }
+  const command = [cmdArg(file), ...args.map(cmdArg)].join(" ");
+  return {
+    file: process.env.ComSpec ?? "cmd.exe",
+    args: ["/d", "/s", "/c", `"${command}"`],
+    options: { windowsVerbatimArguments: true },
+  };
+}
+
+const systemSpawn: SpawnFn = (file, args) => {
+  const inv = cmdInvocation(file, args);
+  return spawn(inv.file, inv.args, inv.options);
+};
+
+/**
+ * Generic subprocess wrapper: spawn `cmd` with `args`, stream stdout and
+ * stderr to `opts.onLine` one line at a time (chunks are stitched across
+ * `data` events, `\r` stripped, a trailing partial line flushed on close),
+ * and resolve once the process exits.
+ *
+ * A `timeoutMs` expiry kills the child and resolves
+ * `{code: -1, timedOut: true}` immediately — it does not wait for a
+ * `close` that may never come, so callers can never deadlock.
+ */
+export async function spawnCli(
+  cmd: string,
+  args: string[],
+  opts: SpawnCliOptions,
+  spawnFn: SpawnFn = systemSpawn,
+): Promise<SpawnCliResult> {
+  return new Promise<SpawnCliResult>((resolve) => {
+    let settled = false;
+    let timedOut = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const streams = { stdout: "", stderr: "" };
+
+    const finish = (code: number): void => {
+      if (settled) return;
+      settled = true;
+      if (timer !== undefined) clearTimeout(timer);
+      resolve({ code, timedOut });
+    };
+
+    /** Append a chunk and hand over every complete line it completes. */
+    const feed = (stream: "stdout" | "stderr") => (chunk: Buffer | string) => {
+      if (settled) return;
+      streams[stream] += chunk.toString();
+      let end = streams[stream].indexOf("\n");
+      while (end !== -1) {
+        const line = streams[stream].slice(0, end).replace(/\r$/, "");
+        streams[stream] = streams[stream].slice(end + 1);
+        if (line.length > 0) opts.onLine(line);
+        end = streams[stream].indexOf("\n");
+      }
+    };
+
+    let child: ChildProcess;
+    try {
+      child = spawnFn(cmd, args);
+    } catch {
+      finish(-1);
+      return;
+    }
+
+    child.stdout?.on("data", feed("stdout"));
+    child.stderr?.on("data", feed("stderr"));
+    child.on("error", () => finish(-1));
+    child.on("close", (code) => {
+      if (!settled) {
+        // flush the final unterminated line of each stream
+        const tail = streams.stdout.replace(/\r$/, "");
+        if (tail.length > 0) opts.onLine(tail);
+        const tailErr = streams.stderr.replace(/\r$/, "");
+        if (tailErr.length > 0) opts.onLine(tailErr);
+      }
+      finish(code ?? -1);
+    });
+
+    timer = setTimeout(() => {
+      timedOut = true;
+      try {
+        child.kill();
+      } catch {
+        // already gone
+      }
+      finish(-1);
+    }, opts.timeoutMs);
+  });
+}

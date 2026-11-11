@@ -1,17 +1,19 @@
 #!/usr/bin/env node
 import { existsSync } from "node:fs";
+import type { GroupAdapter } from "./adapters/adapter.js";
+import { DshAdapter } from "./adapters/dsh.js";
+import { OpenCodeAdapter } from "./adapters/opencode.js";
 import { loadConfig } from "./config.js";
 import { History } from "./history.js";
 import { Hub } from "./hub.js";
 import { HISTORY_FILE, runPanel } from "./panel/app.js";
 import { RoundBudget } from "./rounds.js";
-import type { GroupConfig } from "./types.js";
+import type { GroupConfig, Member } from "./types.js";
 
 /**
  * Defaults used when no `group.json` sits in the working directory, so
- * `groupchat` starts a solo room (`you`) out of the box. Adapter-facing
- * fields are placeholders — no adapters are constructed until a config
- * file names members.
+ * `groupchat` starts a solo room (`you`) out of the box — a roster with no
+ * agent members, so `adapterFor` below builds no adapters for it.
  */
 function defaultConfig(): GroupConfig {
   return {
@@ -26,6 +28,54 @@ function defaultConfig(): GroupConfig {
 const configPath = "group.json";
 const cfg = existsSync(configPath) ? loadConfig(configPath) : defaultConfig();
 const history = new History(HISTORY_FILE);
-const hub = new Hub(cfg, {}, history, new RoundBudget(cfg.maxTurns));
+
+/** Assigned immediately after the hub is built; the factory reads it lazily. */
+let hub: Hub | null = null;
+
+/**
+ * Build the adapter for one roster member: `dsh` (DeepSeek Harness CLI) and
+ * `opencode` are live; everything else — `codex` until Task 9, unknown types
+ * — returns `null` and keeps the hub's warn-degrade path (humans never warn).
+ * Reads the live config through `hub.cfg`, so a panel reload swaps command
+ * paths too, and funnels adapter notices into `hub.notice`.
+ */
+function adapterFor(member: Member): GroupAdapter | null {
+  const liveCfg: GroupConfig = hub?.cfg ?? cfg;
+  const onNotice = (text: string): void => {
+    hub?.notice.push({ level: "warn", text });
+  };
+  switch (member.type) {
+    case "dsh":
+      return new DshAdapter({
+        dsh: liveCfg.commands.dsh,
+        dshArgs: liveCfg.commands.dshArgs,
+        onNotice,
+      });
+    case "opencode":
+      return new OpenCodeAdapter({
+        baseUrl: liveCfg.opencode.baseUrl,
+        members: liveCfg.members,
+        fetchFn: fetch,
+        onNotice,
+      });
+    default:
+      return null;
+  }
+}
+
+/** Initial roster adapters; the same factory feeds `Hub.reload`. */
+const adapters: Record<string, GroupAdapter> = {};
+for (const member of cfg.members) {
+  const adapter = adapterFor(member);
+  if (adapter) adapters[member.name] = adapter;
+}
+
+hub = new Hub(
+  cfg,
+  adapters,
+  history,
+  new RoundBudget(cfg.maxTurns),
+  adapterFor,
+);
 
 runPanel(hub, configPath);

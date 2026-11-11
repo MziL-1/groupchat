@@ -1,0 +1,315 @@
+import type { ChildProcess } from "node:child_process";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { describe, expect, it, vi } from "vitest";
+import { cmdInvocation, spawnCli, type SpawnFn } from "../src/adapters/cli";
+import { DshAdapter } from "../src/adapters/dsh";
+import { History } from "../src/history";
+import { Hub } from "../src/hub";
+import { RoundBudget } from "../src/rounds";
+import type { GroupConfig, Member } from "../src/types";
+
+/** 真机 spike 捕获的 dsh --json 事件流（含最后一行 stderr 诊断）。 */
+const FIXTURE = readFileSync(
+  new URL("./fixtures/dsh-basic.ndjson", import.meta.url),
+  "utf8",
+)
+  .split(/\r?\n/)
+  .filter((line) => line.length > 0);
+
+const NDJSON_LINES = FIXTURE.filter((line) => line.startsWith("{"));
+const STDERR_LINES = FIXTURE.filter((line) => !line.startsWith("{"));
+
+const SESSION_ID = "session-1abe2830-cffa-425e-b0ce-91a658f5fba5";
+const DSH_CMD = "E:\\DeepSeek Harness\\resources\\runtime\\cli\\bin\\dsh.cmd";
+
+interface FakeSpawn {
+  spawnFn: SpawnFn;
+  readonly calls: Array<{ file: string; args: string[] }>;
+  wasKilled(): boolean;
+  emitStdout(text: string): void;
+  emitStderr(text: string): void;
+  emitClose(code: number): void;
+}
+
+/**
+ * 假 spawn（注入 spawnCli）：记录 cmd+args，由测试手动投喂输出行并
+ * 关闭进程——完全确定性，无真实子进程。`hang` 模式下 kill() 不会
+ * 让进程退出，只有 spawnCli 自身的超时逻辑能解围。
+ */
+function createFakeSpawn(opts: { hang?: boolean } = {}): FakeSpawn {
+  const calls: Array<{ file: string; args: string[] }> = [];
+  let killed = false;
+  let stdoutCbs: Array<(chunk: Buffer | string) => void> = [];
+  let stderrCbs: Array<(chunk: Buffer | string) => void> = [];
+  let closeCbs: Array<(code: number | null) => void> = [];
+
+  const spawnFn: SpawnFn = (file, args) => {
+    calls.push({ file, args: [...args] });
+    stdoutCbs = [];
+    stderrCbs = [];
+    closeCbs = [];
+    const child = {
+      stdout: {
+        on(event: string, cb: (chunk: Buffer | string) => void): void {
+          if (event === "data") stdoutCbs.push(cb);
+        },
+      },
+      stderr: {
+        on(event: string, cb: (chunk: Buffer | string) => void): void {
+          if (event === "data") stderrCbs.push(cb);
+        },
+      },
+      on(event: string, cb: (code: number | null) => void): void {
+        if (event === "close") closeCbs.push(cb);
+      },
+      kill(): boolean {
+        killed = true;
+        return true; // hang 模式：不触发 close，模拟进程杀不死/卡死
+      },
+    };
+    return child as unknown as ChildProcess;
+  };
+
+  return {
+    spawnFn,
+    calls,
+    wasKilled: () => killed,
+    emitStdout: (text) => stdoutCbs.forEach((cb) => cb(text)),
+    emitStderr: (text) => stderrCbs.forEach((cb) => cb(text)),
+    emitClose: (code) => closeCbs.forEach((cb) => cb(code)),
+  };
+}
+
+/** 按真机捕获的形态回放：NDJSON 走 stdout、诊断行走 stderr、退出码 1。 */
+function playFixture(fake: FakeSpawn): void {
+  fake.emitStdout(NDJSON_LINES.join("\n") + "\n");
+  fake.emitStderr(STDERR_LINES.join("\n") + "\n");
+  fake.emitClose(1);
+}
+
+function setup(opts: {
+  dshArgs?: string[];
+  timeoutMs?: number;
+  spawn?: FakeSpawn;
+} = {}) {
+  const spawn = opts.spawn ?? createFakeSpawn();
+  const notices: string[] = [];
+  const replies: Array<[string, string]> = [];
+  const adapter = new DshAdapter({
+    dsh: DSH_CMD,
+    dshArgs: opts.dshArgs ?? [],
+    timeoutMs: opts.timeoutMs ?? 60_000,
+    onNotice: (text) => notices.push(text),
+    spawnFn: spawn.spawnFn,
+  });
+  adapter.onReply((name, text) => replies.push([name, text]));
+  const member: Member = { name: "dsh", type: "dsh" };
+  return { adapter, member, notices, replies, spawn };
+}
+
+describe("DshAdapter.deliver", () => {
+  it("首次投递：模板无 --session-id，结束后提取并写回会话 ID", async () => {
+    const { adapter, member, spawn } = setup();
+
+    const pending = adapter.deliver(member, "群聊信封内容", "queue");
+    playFixture(spawn);
+    await pending;
+
+    expect(spawn.calls).toHaveLength(1);
+    expect(spawn.calls[0]!.file).toBe(DSH_CMD);
+    expect(spawn.calls[0]!.args).toEqual([
+      "headless",
+      "--json",
+      "--approval-policy",
+      "never",
+      "群聊信封内容",
+    ]);
+    expect(spawn.calls[0]!.args).not.toContain("--session-id");
+    expect(member.sessionId).toBe(SESSION_ID);
+  });
+
+  it("二次投递：参数含 --session-id <sid>（续写同一会话）", async () => {
+    const { adapter, member, spawn } = setup();
+
+    const first = adapter.deliver(member, "第一次信封", "queue");
+    playFixture(spawn);
+    await first;
+
+    const second = adapter.deliver(member, "第二次信封", "queue");
+    playFixture(spawn);
+    await second;
+
+    expect(spawn.calls).toHaveLength(2);
+    expect(spawn.calls[1]!.args).toEqual([
+      "headless",
+      "--json",
+      "--session-id",
+      SESSION_ID,
+      "--approval-policy",
+      "never",
+      "第二次信封",
+    ]);
+  });
+
+  it("cfg.commands.dshArgs 附加在 headless 之后", async () => {
+    const { adapter, member, spawn } = setup({
+      dshArgs: ["--add-dir", "E:\\repo"],
+    });
+
+    const pending = adapter.deliver(member, "信封", "queue");
+    playFixture(spawn);
+    await pending;
+
+    expect(spawn.calls[0]!.args).toEqual([
+      "headless",
+      "--add-dir",
+      "E:\\repo",
+      "--json",
+      "--approval-policy",
+      "never",
+      "信封",
+    ]);
+  });
+
+  it("fixture 播完触发恰好 1 次 onReply（取 final.text）", async () => {
+    const { adapter, member, replies, notices, spawn } = setup();
+
+    const pending = adapter.deliver(member, "信封", "queue");
+    playFixture(spawn);
+    await pending;
+
+    expect(replies).toHaveLength(1);
+    expect(replies[0]).toEqual(["dsh", ""]);
+    // 失败的 final（MISSING_CREDENTIAL）不吞：以 warn 形式浮出
+    expect(notices.some((t) => t.includes("no API key"))).toBe(true);
+  });
+
+  it("超时（timeoutMs=10）：kill 生效、onNotice 告警、投递不挂起", async () => {
+    const spawn = createFakeSpawn({ hang: true });
+    const { adapter, member, notices, replies } = setup({
+      timeoutMs: 10,
+      spawn,
+    });
+
+    await adapter.deliver(member, "信封", "queue"); // 不设超时将永远不返回
+
+    expect(spawn.wasKilled()).toBe(true);
+    expect(notices.some((t) => t.includes("超时"))).toBe(true);
+    expect(replies).toHaveLength(0);
+  });
+
+  it("hub 不挂起：超时投递后 hub.notice 出现告警", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "dsh-hub-"));
+    try {
+      const spawn = createFakeSpawn({ hang: true });
+      const member: Member = { name: "dsh", type: "dsh" };
+      const you: Member = { name: "you", type: "human" };
+      // onNotice 路由与 src/index.ts 的接线一致：直达 hub.notice
+      let hub!: Hub;
+      const adapter = new DshAdapter({
+        dsh: DSH_CMD,
+        timeoutMs: 10,
+        spawnFn: spawn.spawnFn,
+        onNotice: (text) => hub.notice.push({ level: "warn", text }),
+      });
+      const config: GroupConfig = {
+        maxTurns: 5,
+        contextHistoryCount: 10,
+        members: [member, you],
+        opencode: { baseUrl: "http://127.0.0.1:4096" },
+        commands: { codex: "codex", dsh: DSH_CMD, dshArgs: [] },
+      };
+      hub = new Hub(
+        config,
+        { [member.name]: adapter },
+        new History(join(dir, "history.jsonl")),
+        new RoundBudget(5),
+      );
+
+      hub.humanSay("@dsh ping");
+
+      await vi.waitFor(
+        () =>
+          expect(
+            hub.notice.some((n) => n.text.includes("超时")),
+          ).toBe(true),
+        { timeout: 2000 },
+      );
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
+
+describe("spawnCli", () => {
+  it("按行回调：跨块拼接、\\r 剥离、stderr 行、尾行冲刷", async () => {
+    const fake = createFakeSpawn();
+    const lines: string[] = [];
+
+    const pending = spawnCli(
+      DSH_CMD,
+      ["headless"],
+      { timeoutMs: 5_000, onLine: (line) => lines.push(line) },
+      fake.spawnFn,
+    );
+    fake.emitStdout('{"type":"session","ses');
+    fake.emitStdout('sionId":"x"}\r\n{"type":"final","te');
+    fake.emitStdout('xt":"pong"}\n');
+    fake.emitStderr("dsh: 诊断行\n");
+    fake.emitStdout('{"type":"tail"'); // 无换行的尾行靠 close 冲刷
+    fake.emitClose(0);
+
+    const result = await pending;
+    expect(result).toEqual({ code: 0, timedOut: false });
+    expect(lines).toEqual([
+      '{"type":"session","sessionId":"x"}',
+      '{"type":"final","text":"pong"}',
+      "dsh: 诊断行",
+      '{"type":"tail"',
+    ]);
+  });
+
+  it("超时 kill 子进程并返回 {code:-1, timedOut:true}", async () => {
+    const fake = createFakeSpawn({ hang: true });
+
+    const result = await spawnCli(
+      DSH_CMD,
+      ["headless"],
+      { timeoutMs: 10, onLine: () => {} },
+      fake.spawnFn,
+    );
+
+    expect(result).toEqual({ code: -1, timedOut: true });
+    expect(fake.wasKilled()).toBe(true);
+  });
+});
+
+describe("cmdInvocation（真机 .cmd 启动路径）", () => {
+  it.runIf(process.platform === "win32")(
+    "win32 .cmd/.bat → cmd.exe /d /s /c，整条命令外层包引号、参数逐个 MSVCRT 引号",
+    () => {
+      const inv = cmdInvocation(DSH_CMD, [
+        "headless",
+        "--json",
+        'he said "hi" & more',
+      ]);
+
+      expect(inv.file).toBe(process.env.ComSpec ?? "cmd.exe");
+      expect(inv.args.slice(0, 3)).toEqual(["/d", "/s", "/c"]);
+      expect(inv.options.windowsVerbatimArguments).toBe(true);
+      expect(inv.args[3]).toBe(
+        `""${DSH_CMD}" headless --json "he said \\"hi\\" & more""`,
+      );
+    },
+  );
+
+  it("非 .cmd 命令直接透传（PATH 上的可执行文件）", () => {
+    expect(cmdInvocation("dsh", ["headless"])).toEqual({
+      file: "dsh",
+      args: ["headless"],
+      options: {},
+    });
+  });
+});
