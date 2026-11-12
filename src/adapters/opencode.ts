@@ -10,9 +10,11 @@ export interface SseEvent {
 /**
  * Injection point for the SSE transport: tests fake it; the default
  * implementation hand-parses a `fetch` event stream (no third-party lib).
- * Reconnection semantics belong to the factory — EventSource-style
- * factories replay buffered events through the same `onEvent` callback,
- * and the adapter's `Set<messageId>` makes those replays idempotent.
+ * `onError` means "this stream is gone": the adapter drops it and reopens
+ * the stream itself with backoff (see `scheduleReconnect`), so a factory
+ * must report an error only when it will NOT reconnect on its own.
+ * Replayed events arrive through the same `onEvent` callback, and the
+ * adapter's `Set<messageId>` makes those replays idempotent.
  */
 export type SseFactory = (
   url: string,
@@ -44,6 +46,15 @@ export interface OpenCodeAdapterOptions {
    * default model is unreachable can still answer.
    */
   model?: { providerID: string; modelID: string };
+  /**
+   * Event-stream reconnect backoff base in ms (default 500): the first
+   * retry fires after the base, doubling per consecutive failure up to a
+   * 10s cap; the counter (and the once-per-episode reconnect notice)
+   * resets on the first frame received after a reopen. Retries continue
+   * while the adapter is not stopped — one blip can never deafen the
+   * member permanently. `stop()` aborts and never reconnects.
+   */
+  reconnectBaseMs?: number;
   onNotice: (t: string) => void;
 }
 
@@ -118,6 +129,16 @@ export class OpenCodeAdapter implements GroupAdapter {
   private cb: ((memberName: string, text: string) => void) | null = null;
   private humanCb: ((text: string) => void) | null = null;
   private stopped = false;
+  /** Generation guard: callbacks from a replaced/stopped stream are void. */
+  private gen = 0;
+  /** Pending reconnect timer (null while a stream is expected to be live). */
+  private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+  /** Consecutive failed reopen attempts — drives the exponential backoff. */
+  private attempts = 0;
+  /** True once the current outage episode has been noticed (one per episode). */
+  private episodeNoticed = false;
+  private readonly reconnectBaseMs: number;
+  private static readonly RECONNECT_MAX_MS = 10_000;
 
   constructor(opts: OpenCodeAdapterOptions) {
     this.baseUrl = opts.baseUrl.replace(/\/+$/, "");
@@ -138,6 +159,7 @@ export class OpenCodeAdapter implements GroupAdapter {
       : undefined;
     this.directory = opts.directory ?? process.cwd();
     this.model = opts.model;
+    this.reconnectBaseMs = opts.reconnectBaseMs ?? 500;
     this.roster = opts.members;
     for (const member of opts.members) {
       if (member.sessionId) this.bySession.set(member.sessionId, member);
@@ -155,32 +177,91 @@ export class OpenCodeAdapter implements GroupAdapter {
 
   /**
    * Subscribe to the event stream. The hub calls this exactly once per
-   * attach; a repeated call is a no-op while a connection is live, and a
-   * fresh connection after `stop()`. Missing member sessions are created
-   * first (failure only warns — `deliver()` retries lazily).
+   * attach; a repeated call is a no-op while a connection is live (or a
+   * scheduled reconnect is pending), and a fresh connection after
+   * `stop()`. Missing member sessions are created first (failure only
+   * warns — `deliver()` retries lazily).
    */
   async start(): Promise<void> {
-    if (this.conn) return;
+    if (this.conn || this.reconnectTimer) return;
     this.stopped = false;
+    this.attempts = 0;
+    this.episodeNoticed = false;
     await this.bootstrapSessions();
     if (this.stopped) return;
+    this.openStream();
+  }
+
+  /**
+   * Abort the stream and disable reconnection — explicit shutdown must
+   * never be followed by a reopen (the panel calls this on exit).
+   */
+  async stop(): Promise<void> {
+    this.stopped = true;
+    this.gen++; // 在途回调（含迟到的 onError）随之失效
+    if (this.reconnectTimer) {
+      clearTimeout(this.reconnectTimer);
+      this.reconnectTimer = null;
+    }
+    this.conn?.close();
+    this.conn = null;
+  }
+
+  /**
+   * Open one stream generation: every frame/error callback is stamped
+   * with it, so callbacks from a replaced or stopped stream are ignored.
+   */
+  private openStream(): void {
+    if (this.stopped) return;
+    const gen = ++this.gen;
     this.conn = this.sse(
       `${this.baseUrl}/api/event`,
-      (ev) => this.handleEvent(ev),
+      (ev) => {
+        if (this.stopped || gen !== this.gen) return;
+        // 收到帧 = 流是活的：退避计数与“断连窗口”通知标记复位
+        this.attempts = 0;
+        this.episodeNoticed = false;
+        this.handleEvent(ev);
+      },
       () => {
-        if (this.stopped) return;
-        // 断连窗口：在途缓冲属于已丢失的流，清空它，让重连后从头
-        // 重放的 deltas 独占累积——否则同一消息的文本会被拼两遍。
-        this.pending.clear();
-        this.onNotice("OpenCode SSE 连接异常");
+        if (this.stopped || gen !== this.gen) return;
+        this.streamGone();
       },
     );
   }
 
-  async stop(): Promise<void> {
-    this.stopped = true;
-    this.conn?.close();
+  /** The stream ended/errorred without an explicit stop: drop and retry. */
+  private streamGone(): void {
     this.conn = null;
+    // 断连窗口：在途缓冲属于已丢失的流，清空它，让重连后从头
+    // 重放的 deltas 独占累积——否则同一消息的文本会被拼两遍。
+    this.pending.clear();
+    this.scheduleReconnect();
+  }
+
+  /**
+   * Exponential backoff retry: base×2^attempts (capped at 10s), one
+   * reconnect notice per outage episode — not per attempt. The timer is
+   * unref'd so a pending retry can never hold the process open.
+   */
+  private scheduleReconnect(): void {
+    if (this.stopped || this.reconnectTimer !== null) return;
+    if (!this.episodeNoticed) {
+      this.episodeNoticed = true;
+      this.onNotice("OpenCode SSE 连接异常，自动重连中");
+    }
+    const delay = Math.min(
+      this.reconnectBaseMs * 2 ** this.attempts,
+      OpenCodeAdapter.RECONNECT_MAX_MS,
+    );
+    this.attempts++;
+    const timer = setTimeout(() => {
+      this.reconnectTimer = null;
+      if (this.stopped) return;
+      this.openStream();
+    }, delay);
+    timer.unref?.();
+    this.reconnectTimer = timer;
   }
 
   async deliver(

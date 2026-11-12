@@ -55,6 +55,8 @@ interface SetupOpts {
   auth?: { username?: string; password?: string };
   /** URL → response body; default `{}` with 200 for every call. */
   respond?: (url: string, init: RequestInit) => Response;
+  /** Reconnect backoff base (ms) — tests use a short one. */
+  reconnectBaseMs?: number;
 }
 
 function setup(members: Member[] = [A], opts: SetupOpts = {}) {
@@ -75,6 +77,7 @@ function setup(members: Member[] = [A], opts: SetupOpts = {}) {
     fetchFn,
     sse: fake.factory,
     auth: opts.auth,
+    reconnectBaseMs: opts.reconnectBaseMs,
     onNotice: (t) => notices.push(t),
   });
   adapter.onReply((name, text) => replies.push([name, text]));
@@ -231,6 +234,62 @@ describe("OpenCodeAdapter", () => {
 
     await adapter.stop();
     expect(fake.conns[0].closed).toBe(true);
+  });
+
+  it("SSE 断开 → 重连打开第二个流，回复继续流动", async () => {
+    const { adapter, fake, replies } = setup([A], { reconnectBaseMs: 5 });
+    await adapter.start();
+    expect(fake.conns).toHaveLength(1);
+
+    fake.fail(); // 一次断连（之后没有 stop）
+    await vi.waitFor(() => expect(fake.conns.length).toBe(2));
+
+    // 新连接上的事件照常路由 → 回复恢复
+    const conn = fake.conns[fake.conns.length - 1]!;
+    conn.onEvent({
+      event: "session.text.delta",
+      data: { sessionId: "s-a", messageId: "m9", text: "重连之后" },
+    });
+    conn.onEvent({
+      event: "session.execution.succeeded",
+      data: { sessionId: "s-a", messageId: "m9" },
+    });
+    expect(replies).toEqual([["a", "重连之后"]]);
+    await adapter.stop();
+  });
+
+  it("stop() 之后不再重连（迟到的 onError 也不重开流）", async () => {
+    const { adapter, fake } = setup([A], { reconnectBaseMs: 5 });
+    await adapter.start();
+    fake.fail();
+    await vi.waitFor(() => expect(fake.conns.length).toBe(2)); // 重连成功
+
+    await adapter.stop();
+    expect(fake.conns[1]!.closed).toBe(true);
+
+    fake.conns[1]!.onError(); // 迟到的错误回调
+    fake.conns[0]!.onError();
+    await new Promise((resolve) => setTimeout(resolve, 40));
+    expect(fake.conns).toHaveLength(2); // 没有第三个连接
+  });
+
+  it("一个断连窗口只发一次重连通知；重连收到帧后的下一次断连再发一次", async () => {
+    const { adapter, fake, notices } = setup([A], { reconnectBaseMs: 5 });
+    await adapter.start();
+
+    fake.conns[0]!.onError();
+    fake.conns[0]!.onError(); // 同一窗口的重复报错
+    expect(notices).toHaveLength(1);
+
+    await vi.waitFor(() => expect(fake.conns.length).toBe(2)); // 重连完成
+    fake.conns[1]!.onEvent({
+      // 收到帧 = 流是活的 → 断连窗口复位
+      event: "session.text.delta",
+      data: { sessionId: "s-a", messageId: "m1", text: "x" },
+    });
+    fake.conns[1]!.onError(); // 新窗口：再通知一次
+    expect(notices).toHaveLength(2);
+    await adapter.stop();
   });
 
   it("默认 sse 工厂（手写 fetch 流解析）解析 event/data 帧", async () => {
