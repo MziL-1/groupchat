@@ -473,11 +473,57 @@ describe("cmdInvocation（真机 .cmd 启动路径）", () => {
     },
   );
 
-  it("非 .cmd 命令直接透传（PATH 上的可执行文件）", () => {
-    expect(cmdInvocation("dsh", ["headless"])).toEqual({
+  it.runIf(process.platform === "win32")(
+    "win32 裸命令名（如默认 codex，无 .exe 后缀）→ 也走 cmd.exe，让 PATHEXT 解析出 codex.cmd",
+    () => {
+      const inv = cmdInvocation("codex", ["exec", "--json", "-"]);
+
+      expect(inv.file).toBe(process.env.ComSpec ?? "cmd.exe");
+      expect(inv.args.slice(0, 3)).toEqual(["/d", "/s", "/c"]);
+      expect(inv.options.windowsVerbatimArguments).toBe(true);
+      expect(inv.args[3]).toBe('"codex exec --json -"');
+    },
+  );
+
+  it.runIf(process.platform === "win32")(
+    "win32 绝对 .exe 路径 / 已加引号的路径 → 保持原样不包装",
+    () => {
+      expect(cmdInvocation("C:\\tools\\run.exe", ["--flag"])).toEqual({
+        file: "C:\\tools\\run.exe",
+        args: ["--flag"],
+        options: {},
+      });
+      expect(
+        cmdInvocation('"C:\\Program Files\\run.exe"', ["--flag"]),
+      ).toEqual({
+        file: '"C:\\Program Files\\run.exe"',
+        args: ["--flag"],
+        options: {},
+      });
+    },
+  );
+
+  it("非 win32 平台：任何命令都直接透传（platform 为可注入的测试缝）", () => {
+    expect(cmdInvocation("codex", ["exec", "--json", "-"], "linux")).toEqual({
+      file: "codex",
+      args: ["exec", "--json", "-"],
+      options: {},
+    });
+    expect(cmdInvocation("dsh", ["headless"], "darwin")).toEqual({
       file: "dsh",
       args: ["headless"],
       options: {},
     });
   });
+
+  it.runIf(process.platform === "win32")(
+    "win32 相对路径但带 .exe → 直接透传",
+    () => {
+      expect(cmdInvocation("tools\\codex.exe", ["exec"])).toEqual({
+        file: "tools\\codex.exe",
+        args: ["exec"],
+        options: {},
+      });
+    },
+  );
 });

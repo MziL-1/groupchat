@@ -77,23 +77,51 @@ function cmdArg(arg: string): string {
 }
 
 /**
- * Build the real spawn invocation for `cmd`. On Windows a `.cmd`/`.bat`
- * launcher cannot be spawned directly (Node refuses since the CVE-2024-27980
- * fix), so it runs through `cmd.exe /d /s /c` with the whole command line as
- * one outer-quoted operand — batch file and every argument individually
- * quoted. Verified against the real `dsh.cmd` on this machine; everything
- * else passes through untouched.
+ * Does `file` need the `cmd.exe` shim on `platform`?
+ *
+ * - `.cmd`/`.bat` launchers can never be spawned directly (Node refuses
+ *   since the CVE-2024-27980 fix) → always shimmed.
+ * - An explicit `.exe`/`.com`, a caller-quoted path, or an absolute path
+ *   keeps the current behavior (CreateProcess resolves it itself).
+ * - Everything else — a bare name (`codex`) or a relative path without an
+ *   executable suffix — is routed through `cmd.exe`, which searches PATH
+ *   and applies PATHEXT, so npm's `codex.cmd` is found. Without this,
+ *   `spawn("codex")` appends `.exe` only → ENOENT, misreported later as
+ *   a missing agent message (exit code -1). One mechanism in `cli.ts`
+ *   covers codex, dsh, and any other bare command on Windows.
+ */
+function needsCmdShim(file: string, platform: NodeJS.Platform): boolean {
+  if (platform !== "win32") return false;
+  if (/\.(cmd|bat)$/i.test(file)) return true;
+  if (file.length >= 2 && file.startsWith('"') && file.endsWith('"')) {
+    return false; // the caller owns this quoting
+  }
+  if (/\.(exe|com)$/i.test(file)) return false;
+  if (/^[A-Za-z]:[\\/]/.test(file) || /^[\\/]{2}/.test(file)) return false;
+  return true;
+}
+
+/**
+ * Build the real spawn invocation for `cmd`. On Windows everything that
+ * `cmd.exe` should resolve (batch files, bare PATH names, relative
+ * suffix-less paths — see `needsCmdShim`) runs through
+ * `cmd.exe /d /s /c` with the whole command line as one outer-quoted
+ * operand — file and every argument individually quoted. Verified against
+ * the real `dsh.cmd` on this machine; everything else passes untouched.
  *
  * Arguments must stay single-line: `cmd.exe` truncates an `/c` command at
  * the first embedded newline. Multi-line payloads travel on stdin instead
  * (`SpawnCliOptions.stdin`) — see `DshAdapter`'s `-` task argument.
+ *
+ * `platform` defaults to the real one; tests inject it to cover non-win32
+ * behavior on any host.
  */
 export function cmdInvocation(
   file: string,
   args: string[],
+  platform: NodeJS.Platform = process.platform,
 ): { file: string; args: string[]; options: SpawnOptions } {
-  const isBatch = /\.(cmd|bat)$/i.test(file);
-  if (process.platform !== "win32" || !isBatch) {
+  if (!needsCmdShim(file, platform)) {
     return { file, args, options: {} };
   }
   const command = [cmdArg(file), ...args.map(cmdArg)].join(" ");
