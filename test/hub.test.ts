@@ -318,6 +318,51 @@ describe("Hub reload", () => {
       hub.notice.some((n) => n.level === "warn" && n.text.includes("codex")),
     ).toBe(true);
   });
+
+  it("carries sessionId over for retained members — /reload keeps the run's sessions", () => {
+    const a: Member = { name: "a", type: "opencode", sessionId: "s-a" };
+    const { hub } = makeHub(cfg([a, YOU]));
+    hub.humanSay("@a 开工"); // 会话在用
+    expect(hub.cfg.members.find((m) => m.name === "a")!.sessionId).toBe("s-a");
+
+    // loadConfig 产出的是全新成员对象（无 sessionId）——按名保留旧 id
+    hub.reload(cfg([{ name: "a", type: "opencode" }, YOU]));
+
+    expect(hub.cfg.members.find((m) => m.name === "a")!.sessionId).toBe("s-a");
+  });
+
+  it("maxTurns 改动 + /reload → 预算按新上限重建（启动时的清零语义）", () => {
+    const { hub, fakes } = makeHub(cfg([A, B], 5));
+    hub.humanSay("@all 开工");
+    fakes.get("a")!.reply("a", "@b 第一笔");
+    expect(hub.budget.state()).toEqual({ active: true, used: 1, max: 5 });
+
+    hub.reload(cfg([A, B], 8));
+
+    expect(hub.budget.state()).toEqual({ active: false, used: 0, max: 8 });
+    // maxTurns 未变 → 不重建：在途轮次的已用计数保留
+    hub.humanSay("@all 继续");
+    fakes.get("a")!.reply("a", "@b 第二笔");
+    expect(hub.budget.state().used).toBe(1);
+    hub.reload(cfg([A, B], 8));
+    expect(hub.budget.state()).toEqual({ active: true, used: 1, max: 8 });
+  });
+
+  it("保留成员改了 type → 停掉旧适配器、换上工厂新建的那个", () => {
+    const codexFake = new FakeAdapter();
+    const { hub, fakes } = makeHub(cfg([{ name: "x", type: "opencode" }]), {
+      factory: (member) => (member.type === "codex" ? codexFake : null),
+    });
+    const old = fakes.get("x")!;
+
+    hub.reload(cfg([{ name: "x", type: "codex" }]));
+
+    expect(old.stopped).toBe(true);
+    expect(codexFake.started).toBe(true);
+    hub.humanSay("@x 你在吗");
+    expect(codexFake.deliveries).toHaveLength(1);
+    expect(old.deliveries).toHaveLength(0);
+  });
 });
 
 describe("Hub stopAll (面板 EOF 收尾)", () => {

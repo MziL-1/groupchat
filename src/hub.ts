@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { buildEnvelope, parseMentions } from "./addressing.js";
 import type { GroupAdapter } from "./adapters/adapter.js";
 import type { GroupMessage, History } from "./history.js";
-import type { RoundBudget } from "./rounds.js";
+import { RoundBudget } from "./rounds.js";
 import type { GroupConfig, Member } from "./types.js";
 
 /** Exact notice pushed when the round budget refuses a delivery. */
@@ -24,7 +24,11 @@ function errorMessage(error: unknown): string {
  * drains — the hub never clears it.
  */
 export class Hub {
-  readonly budget: RoundBudget;
+  /**
+   * Round budget — **reassigned** by `reload` when `maxTurns` changes
+   * (callers must read it through `hub.budget`, which every caller does).
+   */
+  budget: RoundBudget;
   notice: Array<{ level: "info" | "warn"; text: string }> = [];
 
   private readonly adapters: Record<string, GroupAdapter>;
@@ -122,32 +126,73 @@ export class Hub {
   }
 
   /**
-   * Swap the config: stop adapters of removed members, start adapters for
-   * added members via the `factory` constructor param. A factory that has
-   * no adapter (or no factory at all) downgrades the member with a warn
+   * Swap the config — three cross-cutting behaviors beyond add/remove:
+   *  1. **Session continuity**: `sessionId`s are carried over by name for
+   *     retained members of the same type (`loadConfig` yields fresh
+   *     member objects with no id; README promises reuse "for the rest of
+   *     this run"). A type change does NOT inherit the old id — it belongs
+   *     to the previous adapter's world.
+   *  2. **maxTurns is live**: when `maxTurns` changed the budget is
+   *     rebuilt as a fresh `RoundBudget(maxTurns)` — the same usage-reset
+   *     semantics as startup, so `/status` shows the new cap immediately.
+   *     An unchanged `maxTurns` keeps the live round's spend.
+   *  3. **Type change swaps the adapter**: a retained member whose `type`
+   *     changed stops its old adapter and gets a new one through the same
+   *     `factory` path used for added names (otherwise a dsh→opencode edit
+   *     would keep talking through the stale adapter).
+   *
+   * Plain removals stop the removed member's adapter; added members are
+   * started via the `factory` constructor param. A factory that has no
+   * adapter (or no factory at all) downgrades the member with a warn
    * notice — never a throw. The `human` type never warns: humans only
    * ever speak, they have no adapter by design.
    */
   reload(cfg: GroupConfig): void {
     const previous = this.cfg_;
-    this.cfg_ = cfg;
-    const nextNames = new Set(cfg.members.map((m) => m.name));
-    const prevNames = new Set(previous.members.map((m) => m.name));
+    const prevByName = new Map(previous.members.map((m) => [m.name, m]));
 
+    // (1) 会话连续性：按名带回 sessionId（类型相同才继承）
+    for (const member of cfg.members) {
+      const prev = prevByName.get(member.name);
+      if (
+        prev &&
+        prev.type === member.type &&
+        prev.sessionId &&
+        !member.sessionId
+      ) {
+        member.sessionId = prev.sessionId;
+      }
+    }
+    this.cfg_ = cfg;
+
+    // (2) maxTurns 变了 → 按新上限重建预算（启动语义：清零重来）
+    if (cfg.maxTurns !== previous.maxTurns) {
+      this.budget = new RoundBudget(cfg.maxTurns);
+    }
+
+    const nextNames = new Set(cfg.members.map((m) => m.name));
+
+    // (3) 移除的成员：停掉适配器
     for (const member of previous.members) {
       if (nextNames.has(member.name)) continue;
       const adapter = this.adapters[member.name];
       if (!adapter) continue;
       delete this.adapters[member.name];
-      void adapter.stop().catch((error) => {
-        this.warn(
-          `${member.name} 适配器停止失败: ${errorMessage(error)}`,
-        );
-      });
+      this.safeStop(member.name, adapter);
     }
 
     for (const member of cfg.members) {
-      if (prevNames.has(member.name)) continue;
+      const prev = prevByName.get(member.name);
+      // 类型没变的保留成员：适配器原样沿用
+      if (prev && prev.type === member.type) continue;
+      if (prev) {
+        // (4) 类型变了：先停旧适配器，再走工厂重建
+        const old = this.adapters[member.name];
+        if (old) {
+          delete this.adapters[member.name];
+          this.safeStop(member.name, old);
+        }
+      }
       const adapter = this.factory?.(member) ?? null;
       if (adapter) {
         this.adapters[member.name] = adapter;
@@ -156,6 +201,13 @@ export class Hub {
         this.warnMissing(member);
       }
     }
+  }
+
+  /** Stop one adapter off-path: failures downgrade to a warn, never throw. */
+  private safeStop(name: string, adapter: GroupAdapter): void {
+    void adapter.stop().catch((error) => {
+      this.warn(`${name} 适配器停止失败: ${errorMessage(error)}`);
+    });
   }
 
   /** Wire an adapter into the loop (reply callback + lifecycle start). */
