@@ -34,6 +34,7 @@ function count(haystack: string, needle: string): number {
 interface Panel {
   stdin: { write(data: string): unknown };
   lastFrame: () => string | undefined;
+  unmount(): void;
 }
 
 let dir: string;
@@ -224,5 +225,15 @@ describe("panel", () => {
     const frame = panel.lastFrame() ?? "";
     expect(count(frame, "@codex hi")).toBe(1);
     expect(frame).toContain("steer 已发送");
+  });
+
+  it("unmount (ink Ctrl+C exit path) stops hub adapters so SSE handles release", async () => {
+    const spy = vi.spyOn(hub, "stopAll");
+    const panel = await openPanel();
+
+    panel.unmount();
+    await settle();
+
+    expect(spy).toHaveBeenCalledTimes(1);
   });
 });

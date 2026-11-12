@@ -341,6 +341,17 @@ describe("Hub stopAll (面板 EOF 收尾)", () => {
       hub.notice.some((n) => n.level === "warn" && n.text.includes("boom")),
     ).toBe(true);
   });
+
+  it("is idempotent: EOF then unmount (or vice versa) stops each adapter once", async () => {
+    const { hub, fakes } = makeHub(cfg([A, B]));
+    const spy = vi.spyOn(fakes.get("a")!, "stop");
+
+    await hub.stopAll();
+    await hub.stopAll();
+
+    expect(spy).toHaveBeenCalledTimes(1);
+    expect(fakes.get("b")!.stopped).toBe(true);
+  });
 });
 
 describe("Hub codex downgrade (no adapter in the map)", () => {

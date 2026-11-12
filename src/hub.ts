@@ -171,21 +171,32 @@ export class Hub {
     });
   }
 
+  /** Memoized stop run — see `stopAll`. */
+  private stopRun: Promise<void> | null = null;
+
   /**
-   * Stop every attached adapter — the panel calls this on stdin EOF so
-   * long-lived handles (notably the OpenCode SSE fetch stream) release
-   * the event loop and the process can exit 0 on its own. A failing
-   * stop downgrades to a warn notice, never a throw, so one broken
-   * adapter can't strand the shutdown of the rest.
+   * Stop every attached adapter — the panel calls this on stdin EOF AND
+   * on unmount (ink's Ctrl+C exit path unmounts without a process exit,
+   * and raw mode swallows SIGINT), so long-lived handles (notably the
+   * OpenCode SSE fetch stream) release the event loop and the process can
+   * exit 0 on its own. Idempotent: the first call runs the loop, later
+   * calls (EOF and unmount can each fire, in either order) await the same
+   * run instead of re-stopping adapters. A failing stop downgrades to a
+   * warn notice, never a throw, so one broken adapter can't strand the
+   * shutdown of the rest.
    */
   async stopAll(): Promise<void> {
-    for (const [name, adapter] of Object.entries(this.adapters)) {
-      try {
-        await adapter.stop();
-      } catch (error) {
-        this.warn(`${name} 适配器停止失败: ${errorMessage(error)}`);
+    if (this.stopRun) return this.stopRun;
+    this.stopRun = (async () => {
+      for (const [name, adapter] of Object.entries(this.adapters)) {
+        try {
+          await adapter.stop();
+        } catch (error) {
+          this.warn(`${name} 适配器停止失败: ${errorMessage(error)}`);
+        }
       }
-    }
+    })();
+    return this.stopRun;
   }
 
   private warnMissing(member: Member): void {

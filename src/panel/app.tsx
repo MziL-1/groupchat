@@ -88,6 +88,17 @@ export function App({ hub, configPath, history }: AppProps) {
   // render it, then exit (ink then writes its final frame).
   const { isRawModeSupported, stdin } = useStdin();
   const { exit, waitUntilRenderFlush } = useApp();
+
+  // ink 的 Ctrl+C（exitOnCtrlC 默认 true）只卸载组件、不退出进程，raw
+  // mode 又吞掉 SIGINT：不在卸载时停掉适配器，OpenCode 的 SSE 读取会
+  // 挂住事件循环，shell 永远等不回来。EOF 路径已调用过 stopAll ——
+  // Hub.stopAll 幂等，两次调用只会真正停一遍。
+  useEffect(() => {
+    return () => {
+      void hub.stopAll();
+    };
+  }, [hub]);
+
   useEffect(() => {
     if (isRawModeSupported) return;
     let pending = "";
