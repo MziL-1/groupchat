@@ -58,6 +58,8 @@ export function loadConfig(path: string): GroupConfig {
 
   const opencode = isRecord(parsed.opencode) ? parsed.opencode : {};
   const commands = isRecord(parsed.commands) ? parsed.commands : {};
+  const auth = isRecord(opencode.auth) ? opencode.auth : undefined;
+  const model = isRecord(opencode.model) ? opencode.model : undefined;
 
   return {
     maxTurns:
@@ -74,6 +76,28 @@ export function loadConfig(path: string): GroupConfig {
         typeof opencode.baseUrl === "string"
           ? opencode.baseUrl
           : DEFAULT_OPENCODE_BASE_URL,
+      ...(auth
+        ? {
+            auth: {
+              ...(typeof auth.username === "string"
+                ? { username: auth.username }
+                : {}),
+              ...(typeof auth.password === "string"
+                ? { password: auth.password }
+                : {}),
+            },
+          }
+        : {}),
+      ...(model &&
+      typeof model.providerID === "string" &&
+      typeof model.modelID === "string"
+        ? {
+            model: {
+              providerID: model.providerID,
+              modelID: model.modelID,
+            },
+          }
+        : {}),
     },
     commands: {
       codex:

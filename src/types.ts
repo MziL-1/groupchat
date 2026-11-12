@@ -10,6 +10,18 @@ export interface GroupConfig {
   maxTurns: number;
   contextHistoryCount: number;
   members: Member[];
-  opencode: { baseUrl: string };
+  /** OpenCode service endpoint; `auth` is the HTTP Basic credential. */
+  opencode: {
+    baseUrl: string;
+    auth?: { username?: string; password?: string };
+    /**
+     * Model pinned on hub-created member sessions
+     * (`POST /api/session/{id}/model {model:{id, providerID}}` right
+     * after creation). Without
+     * it, new sessions inherit OpenCode's default model, which may be a
+     * provider unreachable on this machine.
+     */
+    model?: { providerID: string; modelID: string };
+  };
   commands: { codex: string; dsh: string; dshArgs: string[] };
 }

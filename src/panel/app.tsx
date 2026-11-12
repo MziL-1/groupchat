@@ -103,7 +103,12 @@ export function App({ hub, configPath, history }: AppProps) {
     const onEnd = () => {
       flush(pending);
       pending = "";
-      void waitUntilRenderFlush().then(exit);
+      void waitUntilRenderFlush().then(() => {
+        exit();
+        // 停掉各适配器（OpenCode 的 SSE 流会一直挂住事件循环，不关就
+        // 永远退不出）——之后进程自然排空，以退出码 0 收尾。
+        void hub.stopAll();
+      });
     };
     stdin.on("data", onData);
     stdin.on("end", onEnd);

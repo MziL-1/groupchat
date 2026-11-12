@@ -51,13 +51,22 @@ function createFakeSse() {
   };
 }
 
-function setup(members: Member[] = [A]) {
+interface SetupOpts {
+  auth?: { username?: string; password?: string };
+  /** URL → response body; default `{}` with 200 for every call. */
+  respond?: (url: string, init: RequestInit) => Response;
+}
+
+function setup(members: Member[] = [A], opts: SetupOpts = {}) {
   const fake = createFakeSse();
   const calls: Array<{ url: string; init: RequestInit }> = [];
   const notices: string[] = [];
   const replies: Array<[string, string]> = [];
   const fetchFn = (async (url: any, init?: any) => {
-    calls.push({ url: String(url), init: (init ?? {}) as RequestInit });
+    const u = String(url);
+    const i = (init ?? {}) as RequestInit;
+    calls.push({ url: u, init: i });
+    if (opts.respond) return opts.respond(u, i);
     return new Response("{}", { status: 200 });
   }) as unknown as typeof fetch;
   const adapter = new OpenCodeAdapter({
@@ -65,10 +74,16 @@ function setup(members: Member[] = [A]) {
     members,
     fetchFn,
     sse: fake.factory,
+    auth: opts.auth,
     onNotice: (t) => notices.push(t),
   });
   adapter.onReply((name, text) => replies.push([name, text]));
   return { adapter, fake, calls, notices, replies };
+}
+
+/** Base64 of `user:pass` — expected value of a Basic authorization header. */
+function basic(user: string, pass: string): string {
+  return "Basic " + Buffer.from(`${user}:${pass}`).toString("base64");
 }
 
 describe("OpenCodeAdapter", () => {
@@ -245,5 +260,524 @@ describe("OpenCodeAdapter", () => {
       expect(replies).toEqual([["a", "hi"]]),
     );
     await adapter.stop();
+  });
+});
+
+describe("OpenCodeAdapter 鉴权（服务需 Basic 认证）", () => {
+  it("配置 auth 时 deliver 请求头携带 authorization（默认用户名 opencode）", async () => {
+    const { adapter, calls } = setup([A], {
+      auth: { password: "pw" },
+    });
+
+    await adapter.deliver(A, "信封", "queue");
+
+    const headers = calls[0].init.headers as Record<string, string>;
+    expect(headers.authorization).toBe(basic("opencode", "pw"));
+  });
+
+  it("配置 auth（含用户名）时 deliver 请求头为该用户名", async () => {
+    const { adapter, calls } = setup([A], {
+      auth: { username: "opencode", password: "s3cret" },
+    });
+
+    await adapter.deliver(A, "信封", "queue");
+
+    const headers = calls[0].init.headers as Record<string, string>;
+    expect(headers.authorization).toBe(basic("opencode", "s3cret"));
+  });
+
+  it("未配置 auth 时不发送 authorization 头", async () => {
+    const { adapter, calls } = setup([A]);
+
+    await adapter.deliver(A, "信封", "queue");
+
+    const headers = calls[0].init.headers as Record<string, string>;
+    expect(headers.authorization).toBeUndefined();
+  });
+
+  it("默认 sse 工厂的握手请求也携带 authorization 头", async () => {
+    const calls: Array<{ url: string; init: RequestInit }> = [];
+    const fetchFn = (async (url: any, init?: any) => {
+      calls.push({ url: String(url), init: (init ?? {}) as RequestInit });
+      return new Response("", { status: 200 });
+    }) as unknown as typeof fetch;
+    const adapter = new OpenCodeAdapter({
+      baseUrl: "http://127.0.0.1:4096",
+      members: [A],
+      fetchFn,
+      auth: { password: "pw" },
+      onNotice: () => {},
+    });
+
+    await adapter.start();
+
+    expect(calls[0].url).toBe("http://127.0.0.1:4096/api/event");
+    const headers = calls[0].init.headers as Record<string, string>;
+    expect(headers.authorization).toBe(basic("opencode", "pw"));
+    await adapter.stop();
+  });
+});
+
+describe("OpenCodeAdapter 真机帧嵌套结构（type 在根级，字段嵌在 data 里）", () => {
+  /**
+   * 逐字复刻 2026-11-11 本机 /api/event 抓包形态：根级有 id/created/type/
+   * location/durable，而 sessionID、assistantMessageID、delta、text、
+   * inboxID、item 全部嵌在内层 `data` 对象里。读根级字段会得到
+   * undefined → 整帧被静默丢弃（真机冒烟发现的回归）。
+   */
+  function frame(type: string, inner: Record<string, unknown>) {
+    return {
+      id: "evt_real1",
+      created: 1794372572604,
+      type,
+      location: { directory: "E:\\GroupChat" },
+      data: inner,
+      durable: { aggregateID: inner.sessionID, seq: 63, version: 1 },
+    };
+  }
+
+  it("嵌套 delta/ended/succeeded → onReply 恰好一次（真机 PING3 抓包形态）", async () => {
+    const { adapter, fake, replies } = setup();
+    await adapter.start();
+
+    fake.push(
+      "message",
+      frame("session.text.delta", {
+        sessionID: "s-a",
+        assistantMessageID: "msg_1",
+        ordinal: 0,
+        delta: "PING3",
+      }),
+    );
+    fake.push(
+      "message",
+      frame("session.text.ended", {
+        sessionID: "s-a",
+        assistantMessageID: "msg_1",
+        ordinal: 0,
+        text: "PING3",
+      }),
+    );
+    fake.push(
+      "message",
+      frame("session.execution.succeeded", { sessionID: "s-a" }),
+    );
+
+    expect(replies).toEqual([["a", "PING3"]]);
+    await adapter.stop();
+  });
+
+  it("嵌套 inbox.enqueued：人类直发 → onHuman；带 groupchat 标记 → 过滤", async () => {
+    const { adapter, fake } = setup();
+    const humans: string[] = [];
+    adapter.onHuman((text) => humans.push(text));
+    await adapter.start();
+
+    fake.push(
+      "message",
+      frame("session.inbox.enqueued", {
+        inboxID: "msg_h1",
+        sessionID: "s-a",
+        item: { type: "user", payload: { text: "人类在窗口里插话" } },
+      }),
+    );
+    expect(humans).toEqual(["人类在窗口里插话"]);
+
+    fake.push(
+      "message",
+      frame("session.inbox.enqueued", {
+        inboxID: "msg_h2",
+        sessionID: "s-a",
+        item: {
+          type: "user",
+          payload: { text: "[GroupChat] from=you to=a …", metadata: { groupchat: true } },
+        },
+      }),
+    );
+    expect(humans).toHaveLength(1);
+    await adapter.stop();
+  });
+
+  it("默认 sse 工厂解析真机原始 data: 行（字段嵌套）也能进群", async () => {
+    // 真机抓包原文（id/durable 省略，嵌套结构不变）
+    const sseText = [
+      'data: {"id":"evt_1","created":1794372572604,"type":"session.text.delta","location":{"directory":"E:\\\\GroupChat"},"data":{"sessionID":"s-a","assistantMessageID":"m1","ordinal":0,"delta":"hi"}}',
+      "",
+      'data: {"id":"evt_2","created":1794372572604,"type":"session.text.ended","location":{"directory":"E:\\\\GroupChat"},"data":{"sessionID":"s-a","assistantMessageID":"m1","ordinal":0,"text":"hi"}}',
+      "",
+      'data: {"id":"evt_3","created":1794372572758,"type":"session.execution.succeeded","data":{"sessionID":"s-a"}}',
+      "",
+      "",
+    ].join("\n");
+    const fetchFn = (async () =>
+      new Response(sseText, { status: 200 })) as unknown as typeof fetch;
+    const replies: Array<[string, string]> = [];
+    const adapter = new OpenCodeAdapter({
+      baseUrl: "http://127.0.0.1:4096",
+      members: [A],
+      fetchFn,
+      onNotice: () => {},
+    });
+    adapter.onReply((name, text) => replies.push([name, text]));
+
+    await adapter.start();
+    await vi.waitFor(() => expect(replies).toEqual([["a", "hi"]]));
+    await adapter.stop();
+  });
+});
+
+describe("OpenCodeAdapter 真机事件流（无 event 行，类型在 data.type 里）", () => {
+  /** 载荷（dispatchFrame 输出 event="message"，类型在载荷里）。 */
+  /** 真机载荷（dispatchFrame 输出 event="message"，类型在载荷里）。 */
+  const delta = (text: string, ordinal = 0) => ({
+    type: "session.text.delta",
+    sessionID: "s-a",
+    assistantMessageID: "m1",
+    ordinal,
+    delta: text,
+  });
+  const ended = (text: string, ordinal = 0) => ({
+    type: "session.text.ended",
+    sessionID: "s-a",
+    assistantMessageID: "m1",
+    ordinal,
+    text,
+  });
+  const succeeded = { type: "session.execution.succeeded", sessionID: "s-a" };
+
+  it("data.type 路由：delta 累积 → text.ended 整段覆盖 → succeeded 恰好一次 onReply", async () => {
+    const { adapter, fake, replies } = setup();
+    await adapter.start();
+
+    fake.push("message", delta("PONG"));
+    fake.push("message", ended("PONG"));
+    fake.push("message", succeeded);
+
+    expect(replies).toEqual([["a", "PONG"]]);
+
+    // 重连重放同一批帧：不二次 onReply
+    fake.push("message", delta("PONG"));
+    fake.push("message", ended("PONG"));
+    fake.push("message", succeeded);
+    expect(replies).toEqual([["a", "PONG"]]);
+    await adapter.stop();
+  });
+
+  it("多个文本分片（ordinal 0/1）按序拼成一条回复", async () => {
+    const { adapter, fake, replies } = setup();
+    await adapter.start();
+
+    fake.push("message", delta("第一段，", 0));
+    fake.push("message", ended("第一段，", 0));
+    fake.push("message", delta("第二段", 1));
+    fake.push("message", ended("第二段", 1));
+    fake.push("message", succeeded);
+
+    expect(replies).toEqual([["a", "第一段，第二段"]]);
+    await adapter.stop();
+  });
+
+  it("execution.failed 丢弃在途缓冲：旧文本不流入下一轮", async () => {
+    const { adapter, fake, replies, notices } = setup();
+    await adapter.start();
+
+    fake.push("message", delta("失败前的半截话"));
+    fake.push("message", {
+      type: "session.execution.failed",
+      sessionID: "s-a",
+    });
+    expect(replies).toHaveLength(0);
+
+    fake.push("message", {
+      type: "session.text.delta",
+      sessionID: "s-a",
+      assistantMessageID: "m2",
+      ordinal: 0,
+      delta: "新回合",
+    });
+    fake.push("message", succeeded);
+    expect(replies).toEqual([["a", "新回合"]]);
+    expect(notices).toHaveLength(0); // failed 本身不打扰，只丢缓冲
+    await adapter.stop();
+  });
+
+  it("成员窗口里人类直发（无 metadata.groupchat）→ onHuman；hub 注入的信封被过滤", async () => {
+    const { adapter, fake } = setup();
+    const humans: string[] = [];
+    adapter.onHuman((text) => humans.push(text));
+    await adapter.start();
+
+    const inbox = (inboxID: string, payload: Record<string, unknown>) => ({
+      type: "session.inbox.enqueued",
+      sessionID: "s-a",
+      inboxID,
+      item: { type: "user", payload },
+    });
+
+    fake.push(
+      "message",
+      inbox("in1", { text: "人类在窗口里插话" }),
+    );
+    expect(humans).toEqual(["人类在窗口里插话"]);
+
+    // 重放同一 inbox 消息：幂等
+    fake.push(
+      "message",
+      inbox("in1", { text: "人类在窗口里插话" }),
+    );
+    expect(humans).toHaveLength(1);
+
+    // hub 注入的信封：metadata.groupchat 标记 → 不算人类发言
+    fake.push(
+      "message",
+      inbox("in2", {
+        text: "[GroupChat] from=you to=a …",
+        metadata: { groupchat: true },
+      }),
+    );
+    expect(humans).toHaveLength(1);
+
+    // 非名册会话的插话不进群
+    fake.push("message", {
+      type: "session.inbox.enqueued",
+      sessionID: "s-stranger",
+      inboxID: "in3",
+      item: { type: "user", payload: { text: "局外人" } },
+    });
+    expect(humans).toHaveLength(1);
+    await adapter.stop();
+  });
+
+  it("默认 sse 工厂收到真机形态帧（只有 data: 行）也能进群", async () => {
+    const sseText = [
+      'data: {"type":"session.text.delta","sessionID":"s-a","assistantMessageID":"m1","ordinal":0,"delta":"hi"}',
+      "",
+      'data: {"type":"session.text.ended","sessionID":"s-a","assistantMessageID":"m1","ordinal":0,"text":"hi"}',
+      "",
+      'data: {"type":"session.execution.succeeded","sessionID":"s-a"}',
+      "",
+      "",
+    ].join("\n");
+    const fetchFn = (async () =>
+      new Response(sseText, { status: 200 })) as unknown as typeof fetch;
+    const replies: Array<[string, string]> = [];
+    const adapter = new OpenCodeAdapter({
+      baseUrl: "http://127.0.0.1:4096",
+      members: [A],
+      fetchFn,
+      onNotice: () => {},
+    });
+    adapter.onReply((name, text) => replies.push([name, text]));
+
+    await adapter.start();
+    await vi.waitFor(() => expect(replies).toEqual([["a", "hi"]]));
+    await adapter.stop();
+  });
+});
+
+describe("OpenCodeAdapter 会话引导（hub 创建成员专用会话）", () => {
+  const NEW_SID = "ses_created1";
+
+  /** fetch: POST /api/session → 创建响应；其余 → 200 `{}`。 */
+  function createRespond(
+    status = 200,
+  ): (url: string, init: RequestInit) => Response {
+    return (url, init) => {
+      if (
+        url.endsWith("/api/session") &&
+        String(init.method).toUpperCase() === "POST"
+      ) {
+        return status === 200
+          ? new Response(JSON.stringify({ data: { id: NEW_SID } }), {
+              status: 200,
+            })
+          : new Response("boom", { status });
+      }
+      return new Response("{}", { status: 200 });
+    };
+  }
+
+  it("start() 为缺 sessionId 的 opencode 成员创建会话并写回，随后其事件进群", async () => {
+    const noSession: Member = { name: "oc", type: "opencode" };
+    const { adapter, fake, calls, replies } = setup([noSession], {
+      respond: createRespond(),
+    });
+
+    await adapter.start();
+
+    const create = calls.find((c) => c.url.endsWith("/api/session"));
+    expect(create).toBeDefined();
+    expect(create!.init.method).toBe("POST");
+    const body = JSON.parse(String(create!.init.body));
+    expect(typeof body.location.directory).toBe("string");
+    expect(noSession.sessionId).toBe(NEW_SID);
+
+    // 创建出的会话已在名册路由里：SSE 事件照常进群
+    fake.push("session.text.delta", {
+      sessionId: NEW_SID,
+      messageId: "m1",
+      text: "hi",
+    });
+    fake.push("session.execution.succeeded", {
+      sessionId: NEW_SID,
+      messageId: "m1",
+    });
+    expect(replies).toEqual([["oc", "hi"]]);
+    await adapter.stop();
+  });
+
+  it("已有 sessionId 的成员不重复创建会话", async () => {
+    const { adapter, calls } = setup([A], { respond: createRespond() });
+
+    await adapter.start();
+
+    expect(calls.some((c) => c.url.endsWith("/api/session"))).toBe(false);
+    await adapter.stop();
+  });
+
+  it("deliver 遇到缺 sessionId 时惰性创建，随后注入到新会话", async () => {
+    const noSession: Member = { name: "oc", type: "opencode" };
+    const { adapter, calls } = setup([noSession], { respond: createRespond() });
+
+    await adapter.deliver(noSession, "信封", "queue");
+
+    expect(calls).toHaveLength(2);
+    expect(calls[0].url).toBe("http://127.0.0.1:4096/api/session");
+    expect(calls[1].url).toBe(
+      `http://127.0.0.1:4096/api/session/${NEW_SID}/prompt`,
+    );
+    expect(noSession.sessionId).toBe(NEW_SID);
+  });
+
+  it("会话创建失败时 deliver 抛错（HTTP 状态可见）", async () => {
+    const noSession: Member = { name: "oc", type: "opencode" };
+    const { adapter } = setup([noSession], { respond: createRespond(500) });
+
+    await expect(adapter.deliver(noSession, "信封", "queue")).rejects.toThrow(
+      /会话创建失败: HTTP 500/,
+    );
+    expect(noSession.sessionId).toBeUndefined();
+  });
+
+  it("start() 创建会话失败只发通知不抛，SSE 连接照常建立", async () => {
+    const noSession: Member = { name: "oc", type: "opencode" };
+    const { adapter, fake, notices } = setup([noSession], {
+      respond: createRespond(500),
+    });
+
+    await adapter.start();
+
+    expect(notices.some((t) => t.includes("会话创建失败"))).toBe(true);
+    expect(fake.conns).toHaveLength(1);
+    expect(fake.conns[0].closed).toBe(false);
+    await adapter.stop();
+  });
+});
+
+describe("OpenCodeAdapter 会话模型固定（opencode.model 配置）", () => {
+  const NEW_SID = "ses_pinned1";
+
+  /** create → 200；POST /api/session/{sid}/model 按 pinStatus 应答；其余 200。 */
+  function respond(pinStatus = 200) {
+    const calls: string[] = [];
+    const respondFn = (url: string, init: RequestInit): Response => {
+      const method = String(init.method).toUpperCase();
+      if (url.endsWith("/api/session") && method === "POST") {
+        calls.push("create");
+        return new Response(JSON.stringify({ data: { id: NEW_SID } }), {
+          status: 200,
+        });
+      }
+      if (url.endsWith(`/api/session/${NEW_SID}/model`) && method === "POST") {
+        calls.push("pin");
+        return new Response("", { status: pinStatus });
+      }
+      if (url.endsWith(`/api/session/${NEW_SID}/prompt`) && method === "POST") {
+        calls.push("prompt");
+        return new Response("{}", { status: 200 });
+      }
+      return new Response("{}", { status: 200 });
+    };
+    return { respondFn, calls };
+  }
+
+  function adapterWith(
+    respondFn: (url: string, init: RequestInit) => Response,
+    model?: { providerID: string; modelID: string },
+  ) {
+    const member: Member = { name: "oc", type: "opencode" };
+    const calls: Array<{ url: string; init: RequestInit }> = [];
+    const fetchFn = (async (url: any, init?: any) => {
+      const u = String(url);
+      const i = (init ?? {}) as RequestInit;
+      calls.push({ url: u, init: i });
+      return respondFn(u, i);
+    }) as unknown as typeof fetch;
+    const adapter = new OpenCodeAdapter({
+      baseUrl: "http://127.0.0.1:4096",
+      members: [member],
+      fetchFn,
+      sse: createFakeSse().factory,
+      model,
+      onNotice: () => {},
+    });
+    return { adapter, member, calls };
+  }
+
+  it("配置 model 时：创建会话 → POST /model 固定模型 → 再注入 prompt", async () => {
+    const { respondFn, calls: order } = respond();
+    const { adapter, member, calls } = adapterWith(respondFn, {
+      providerID: "deepseek",
+      modelID: "deepseek-flash",
+    });
+
+    await adapter.start();
+    await adapter.deliver(member, "信封", "queue");
+
+    expect(order).toEqual(["create", "pin", "prompt"]);
+    expect(member.sessionId).toBe(NEW_SID);
+    const pin = calls.find(
+      (c) =>
+        c.url.endsWith(`/api/session/${NEW_SID}/model`) &&
+        c.init.method === "POST",
+    );
+    expect(pin).toBeDefined();
+    // 线上服务要求 {model:{id, providerID}} 双键，缺 providerID → 400
+    expect(JSON.parse(String(pin!.init.body))).toEqual({
+      model: { id: "deepseek-flash", providerID: "deepseek" },
+    });
+  });
+
+  it("未配置 model 时：不发 /model 固定请求（现有会话模型不被动）", async () => {
+    const { respondFn, calls: order } = respond();
+    const { adapter, member } = adapterWith(respondFn);
+
+    await adapter.start();
+    await adapter.deliver(member, "信封", "queue");
+
+    expect(order).toEqual(["create", "prompt"]); // 无 pin
+  });
+
+  it("模型固定失败 → deliver 抛错；sid 已写回，下次投递重试固定", async () => {
+    const failing = respond(500);
+    const { adapter, member } = adapterWith(failing.respondFn, {
+      providerID: "deepseek",
+      modelID: "deepseek-flash",
+    });
+
+    await expect(
+      adapter.deliver(member, "信封", "queue"),
+    ).rejects.toThrow(/模型设置失败: HTTP 500/);
+    expect(member.sessionId).toBe(NEW_SID); // 会话不重复创建
+
+    // 服务恢复：同一会话上重试固定成功后 prompt 才发出
+    const ok = respond(200);
+    const retry = adapterWith(ok.respondFn, {
+      providerID: "deepseek",
+      modelID: "deepseek-flash",
+    });
+    retry.member.sessionId = NEW_SID; // 模拟沿用写回的会话
+    await retry.adapter.deliver(retry.member, "信封", "queue");
+    expect(ok.calls).toEqual(["pin", "prompt"]);
   });
 });

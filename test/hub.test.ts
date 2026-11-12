@@ -1,7 +1,7 @@
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { GroupAdapter } from "../src/adapters/adapter";
 import { History } from "../src/history";
 import { Hub } from "../src/hub";
@@ -37,6 +37,19 @@ class FakeAdapter implements GroupAdapter {
 
   onReply(cb: (memberName: string, text: string) => void): void {
     this.cb = cb;
+  }
+
+  /** hub 可选注册的人类窗口回调；测试用 interject 触发。 */
+  private humanCb: ((text: string) => void) | null = null;
+
+  onHuman(cb: (text: string) => void): void {
+    this.humanCb = cb;
+  }
+
+  /** Simulate a human typing directly into this member's own window. */
+  interject(text: string): void {
+    if (!this.humanCb) throw new Error("hub never registered an onHuman callback");
+    this.humanCb(text);
   }
 
   /** Simulate this member answering into the hub. */
@@ -245,6 +258,34 @@ describe("Hub steer", () => {
   });
 });
 
+describe("Hub human window interjection (onHuman)", () => {
+  it("成员窗口里人类直发的消息计为 you 的群发言：开轮、入历史、按 @ 路由", () => {
+    const { hub, fakes, history } = makeHub(cfg([A, B, YOU]));
+    fakes.get("a")!.deliveries.length = 0;
+    fakes.get("b")!.deliveries.length = 0;
+
+    fakes.get("a")!.interject("@b 我在窗口里插一句");
+
+    // 面板显示为 you 的群发言
+    expect(history.all()[0]).toMatchObject({
+      from: "you",
+      to: ["b"],
+      text: "@b 我在窗口里插一句",
+      kind: "human",
+    });
+    // 定向寻址：只有被 @ 的成员收到；发言开了新一轮（人工不计费）
+    expect(fakes.get("b")!.deliveries).toHaveLength(1);
+    expect(fakes.get("a")!.deliveries).toHaveLength(0);
+    expect(hub.budget.state()).toEqual({ active: true, used: 0, max: 5 });
+
+    // 无 @ 则广播全体（发送者除外）
+    fakes.get("a")!.interject("再插一句");
+    expect(history.all().at(-1)).toMatchObject({ from: "you", kind: "human" });
+    expect(fakes.get("a")!.deliveries).toHaveLength(1);
+    expect(fakes.get("b")!.deliveries).toHaveLength(2);
+  });
+});
+
 describe("Hub reload", () => {
   it("swaps cfg, stops removed members, starts added members via the factory, and routes to them", () => {
     const fakeC = new FakeAdapter();
@@ -275,6 +316,29 @@ describe("Hub reload", () => {
 
     expect(
       hub.notice.some((n) => n.level === "warn" && n.text.includes("codex")),
+    ).toBe(true);
+  });
+});
+
+describe("Hub stopAll (面板 EOF 收尾)", () => {
+  it("stops every attached adapter so lingering handles release the event loop", async () => {
+    const { hub, fakes } = makeHub(cfg([A, B, YOU]));
+
+    await hub.stopAll();
+
+    expect(fakes.get("a")!.stopped).toBe(true);
+    expect(fakes.get("b")!.stopped).toBe(true);
+  });
+
+  it("one adapter's failing stop downgrades to a warn notice, never a throw", async () => {
+    const { hub, fakes } = makeHub(cfg([A, B]));
+    vi.spyOn(fakes.get("a")!, "stop").mockRejectedValue(new Error("boom"));
+
+    await expect(hub.stopAll()).resolves.toBeUndefined();
+
+    expect(fakes.get("b")!.stopped).toBe(true); // 其余照常停止
+    expect(
+      hub.notice.some((n) => n.level === "warn" && n.text.includes("boom")),
     ).toBe(true);
   });
 });

@@ -61,6 +61,8 @@ function adapterFor(member: Member): GroupAdapter | null {
     case "opencode":
       return new OpenCodeAdapter({
         baseUrl: liveCfg.opencode.baseUrl,
+        auth: liveCfg.opencode.auth,
+        model: liveCfg.opencode.model,
         members: liveCfg.members,
         fetchFn: fetch,
         onNotice,

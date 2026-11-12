@@ -163,9 +163,29 @@ export class Hub {
     adapter.onReply((memberName, text) => {
       this.agentReply(memberName, text);
     });
+    // 人类直接在成员窗口打字 → 按设计计入群：等同面板里的 you 发言
+    // （开一轮、按 @寻址广播；信封侧靠 metadata.groupchat 区分注入）。
+    adapter.onHuman?.((text) => this.humanSay(text));
     void adapter.start().catch((error) => {
       this.warn(`${name} 适配器启动失败: ${errorMessage(error)}`);
     });
+  }
+
+  /**
+   * Stop every attached adapter — the panel calls this on stdin EOF so
+   * long-lived handles (notably the OpenCode SSE fetch stream) release
+   * the event loop and the process can exit 0 on its own. A failing
+   * stop downgrades to a warn notice, never a throw, so one broken
+   * adapter can't strand the shutdown of the rest.
+   */
+  async stopAll(): Promise<void> {
+    for (const [name, adapter] of Object.entries(this.adapters)) {
+      try {
+        await adapter.stop();
+      } catch (error) {
+        this.warn(`${name} 适配器停止失败: ${errorMessage(error)}`);
+      }
+    }
   }
 
   private warnMissing(member: Member): void {

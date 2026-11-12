@@ -55,4 +55,59 @@ describe("loadConfig", () => {
     });
     expect(() => loadConfig(path)).toThrow(/Unknown member type/);
   });
+
+  it("loads opencode.auth username/password when present", () => {
+    const path = writeConfig({
+      members: [],
+      opencode: {
+        baseUrl: "http://127.0.0.1:28894",
+        auth: { username: "opencode", password: "pw" },
+      },
+    });
+    const config = loadConfig(path);
+    expect(config.opencode.baseUrl).toBe("http://127.0.0.1:28894");
+    expect(config.opencode.auth).toEqual({
+      username: "opencode",
+      password: "pw",
+    });
+  });
+
+  it("keeps partial auth records (password only / username only)", () => {
+    const path = writeConfig({
+      members: [],
+      opencode: { auth: { password: "pw" } },
+    });
+    expect(loadConfig(path).opencode.auth).toEqual({ password: "pw" });
+  });
+
+  it("ignores auth entries that are not an object", () => {
+    const path = writeConfig({ members: [], opencode: { auth: "pw" } });
+    expect(loadConfig(path).opencode.auth).toBeUndefined();
+  });
+
+  it("loads opencode.model (providerID/modelID) when both are strings", () => {
+    const path = writeConfig({
+      members: [],
+      opencode: {
+        model: { providerID: "deepseek", modelID: "deepseek-flash" },
+      },
+    });
+    expect(loadConfig(path).opencode.model).toEqual({
+      providerID: "deepseek",
+      modelID: "deepseek-flash",
+    });
+  });
+
+  it("ignores opencode.model entries missing a field or not an object", () => {
+    expect(
+      loadConfig(
+        writeConfig({ members: [], opencode: { model: { providerID: "x" } } }),
+      ).opencode.model,
+    ).toBeUndefined();
+    expect(
+      loadConfig(
+        writeConfig({ members: [], opencode: { model: "deepseek-chat" } }),
+      ).opencode.model,
+    ).toBeUndefined();
+  });
 });
