@@ -7,6 +7,30 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Fixed
+
+- OpenCode adapters are now scoped to their own member: with two or more
+  `opencode` members a reply no longer routes (and charges the budget)
+  twice, and session bootstrap cannot race itself into orphan sessions.
+- The OpenCode SSE stream reconnects with exponential backoff after a drop
+  (one notice per outage), so members can no longer go permanently deaf.
+- The panel stops all adapters on unmount (ink's Ctrl+C exit path), not
+  only on stdin EOF; `stopAll` is idempotent.
+- `/reload` keeps member `sessionId`s for the rest of the run, applies a
+  changed `maxTurns` to the round budget, and swaps the adapter of a
+  member whose `type` changed.
+- Bare CLI names (`codex`, `dsh`) launch on Windows: non-absolute
+  invocations route through `cmd.exe` so PATHEXT resolves npm's `.cmd`
+  shims instead of failing with ENOENT.
+- Messages addressing the human (`@you …`) highlight in the panel, as the
+  design spec decided.
+- `opencode.auth: {}` no longer sends an empty `Basic` header; `maxTurns`
+  and `contextHistoryCount` are validated (positive / non-negative
+  integers) at load.
+- `group.example.json` documents `opencode.model` (`providerID` /
+  `modelID`); the CHANGELOG smoke claim now distinguishes verified
+  service-side paths from pending manual UI checks.
+
 ## [0.1.0] - 2026-11-12
 
 Initial release — v1 scope (Tasks 1–11): a single-process group-chat hub where
@@ -45,9 +69,12 @@ multiple AI agents and a human talk together in one terminal room.
   fixture-tested; live verification marked `[BLOCKED]` until the free quota
   is restored.
 - **Real-machine end-to-end smoke run** (OpenCode + dsh + you): panel boot,
-  cross-agent chat within the budget, `/steer` interruption, member-window
-  interjection routed as `you`, exhaustion notice, and `/history` restore
-  after restart — all passed.
+  cross-agent chat within the budget, `/steer` interruption, exhaustion
+  notice, and `/history` restore after restart verified on the service side
+  by the automated harness; member-window interjection verified through its
+  service-side path only — the manual UI steps (typing in the OpenCode
+  client, TTY input feel, Ctrl+C exit) remain pending user verification
+  (see `scripts/smoke.md`).
 - **Open-source packaging**: full README, copyable `group.example.json`,
   this changelog, and `npm pack` verification of the `groupchat` bin.
 

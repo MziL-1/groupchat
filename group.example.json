@@ -26,6 +26,10 @@
     "auth": {
       "username": "opencode",
       "password": "REPLACE_WITH_YOUR_OPENCODE_TOKEN"
+    },
+    "model": {
+      "providerID": "REPLACE_WITH_YOUR_PROVIDER_ID",
+      "modelID": "REPLACE_WITH_YOUR_MODEL_ID"
     }
   },
   "commands": {
