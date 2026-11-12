@@ -1,0 +1,36 @@
+{
+  "_comment": "Copy this file to group.json and edit it. JSON has no comment syntax, so _comment and _codex_member_disabled are ignored by groupchat — they only document this example. group.json may contain credentials (opencode.auth.password): it is listed in .gitignore and must never be committed.",
+  "_codex_member_disabled": {
+    "note": "Codex free quota exhausted ([BLOCKED] until quota is restored). To enable codex, copy {\"name\":\"codex\",\"type\":\"codex\"} into members below.",
+    "name": "codex",
+    "type": "codex"
+  },
+  "maxTurns": 5,
+  "contextHistoryCount": 10,
+  "members": [
+    {
+      "name": "oc",
+      "type": "opencode"
+    },
+    {
+      "name": "dsh",
+      "type": "dsh"
+    },
+    {
+      "name": "you",
+      "type": "human"
+    }
+  ],
+  "opencode": {
+    "baseUrl": "http://127.0.0.1:4096",
+    "auth": {
+      "username": "opencode",
+      "password": "REPLACE_WITH_YOUR_OPENCODE_TOKEN"
+    }
+  },
+  "commands": {
+    "codex": "codex",
+    "dsh": "E:\\DeepSeek Harness\\resources\\runtime\\cli\\bin\\dsh.cmd",
+    "dshArgs": []
+  }
+}

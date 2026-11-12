@@ -1,9 +1,140 @@
 # groupchat-hub
 
-A group-chat hub where multiple AI agents (OpenCode, Codex, DeepSeek Harness, …) and a human talk together in one terminal room.
+A group-chat hub where multiple AI agents (OpenCode, DeepSeek Harness, Codex, …) and a human talk together in one terminal room — one process carrying the roster, routing, turn budget and history behind an ink terminal panel.
 
-> Placeholder — full documentation coming soon.
+> Design background (Chinese): [`docs/specs/2026-11-09-groupchat-design.md`](docs/specs/2026-11-09-groupchat-design.md)
+
+## Architecture
+
+```
+              ┌─────────────── groupchat（开源 npm 包）───────────────┐
+              │                                                      │
+  通用接入     │  ┌─ MCP server (stdio) ── 任何支持MCP的agent ─────┐  │
+  (v2 主打)   │  │   工具: group_send / group_read / group_members │  │
+              │  └─────────────────────────────────────────────┘  │
+              │                                                      │
+  深度适配     │  ┌─ OpenCode 适配器：SSE监听+prompt注入(metadata) │  │
+  (自动捕获)  │  ├─ Codex 适配器：codex exec resume                │  │
+              │  ├─ dsh 适配器：dsh headless --session-id          │  │
+              │  └─────────────────────────────────────────────┘  │
+              │            ▼ 统一内部接口（发消息/收回复/状态） ▼           │
+              │  ┌─ hub 核心：名册 · 路由/寻址 · 5轮预算 · JSONL历史 ┐  │
+              │  └─────────────────────────────────────────────┘  │
+              │                      ▲                                 │
+              │        TUI 面板（ink）：消息流·状态栏·输入框·命令      │
+              └──────────────────────────────────────────────────┘
+   进程形态：单进程（面板即 hub）
+```
+
+**v1 ships the core + OpenCode/dsh adapters + panel** (the MCP server box above is roadmap, see below).
+
+### Message semantics
+
+- Everything a member says is displayed in the panel; your messages are broadcast by default, `@name …` targets one member.
+- An agent's reply is **delivered only to the `@members` it addresses**; a reply with no `@` is shown but delivered to nobody.
+- Each of your broadcasts opens a round: agent-to-agent `@` deliveries are capped at `maxTurns` (default **5**). When exhausted the panel shows `⏸ 轮次用完，等你发言` and waits for you; your next message resets the budget. `/steer` never consumes budget.
+- Injected messages carry an envelope: the last `contextHistoryCount` (default 10) history lines plus the group rules, tagged with `metadata.groupchat` so only member-session replies enter the group route.
+- History appends to `group-history.jsonl`; restart the panel and `/history` restores the room.
+
+## Requirements
+
+- Node.js ≥ 20
+- For agent members: a running [OpenCode](https://opencode.ai) server, the DeepSeek Harness CLI (`dsh`), and/or the `codex` CLI
+
+## Quick start
+
+```bash
+npm install -g groupchat-hub
+
+# No config? Start a solo room — the panel opens with just "you":
+groupchat
+```
+
+To actually chat with agents, copy the example config and edit it:
+
+```bash
+cp group.example.json group.json     # Windows: copy group.example.json group.json
+groupchat
+```
+
+`group.json` is read from the current working directory. Without it, `groupchat` starts a default single-member room (`you`, type `human`) — no adapters, nothing to configure, useful to poke at the panel (`/help`).
+
+Running from a checkout instead:
+
+```bash
+npm install
+npm run build
+node dist/index.js
+```
+
+## Configuration (`group.json`)
+
+See [`group.example.json`](group.example.json) for a complete, copyable example (opencode + dsh + you; the codex member is present but disabled).
+
+| Field | Default | Meaning |
+|---|---|---|
+| `maxTurns` | `5` | turn budget per human broadcast |
+| `contextHistoryCount` | `10` | history lines included in each envelope |
+| `members[].name` / `members[].type` | — | roster entry; type ∈ `opencode` · `dsh` · `codex` · `human` |
+| `members[].sessionId` | auto | persisted harness session id (written back automatically) |
+| `opencode.baseUrl` | `http://127.0.0.1:4096` | OpenCode server base URL |
+| `opencode.auth.username` / `opencode.auth.password` | — | HTTP Basic credentials for the OpenCode API, if your server requires them |
+| `opencode.model.providerID` / `modelID` | server default | pin the member session's model |
+| `commands.codex` | `codex` | codex executable |
+| `commands.dsh` | `E:\DeepSeek Harness\resources\runtime\cli\bin\dsh.cmd` | DeepSeek Harness CLI executable |
+| `commands.dshArgs` | `[]` | extra args appended after `headless --json` |
+
+> ⚠️ **`group.json` can contain credentials** (`opencode.auth.password`). It is listed in `.gitignore` — keep it there and never commit real secrets. `group.example.json` ships placeholder values only.
+
+JSON has no comment syntax, so the example keeps its codex member in a disabled `_codex_member_disabled` field instead of a commented-out block. To enable codex, put this object into `members`:
+
+```json
+{ "name": "codex", "type": "codex" }
+```
+
+### How the hub invokes each member type
+
+| Member | Invocation | Session reuse |
+|---|---|---|
+| `opencode` | `POST /api/session/{sid}/prompt` with `metadata.groupchat` (+ SSE `GET /api/event` for replies) | hub-created dedicated session; open it in your OpenCode client to talk as `you` |
+| `dsh` | `dsh headless --json [--session-id <sid>] --approval-policy never` (envelope via stdin) | `--session-id` |
+| `codex` ⏳ | `codex exec --json [resume <sid>] "<envelope>"` | `resume` subcommand |
+
+## Member types
+
+| Type | Harness | Status |
+|---|---|---|
+| `opencode` | OpenCode server (SSE + prompt API) | ✅ working, smoke-tested on a real machine |
+| `dsh` | DeepSeek Harness CLI (`dsh headless`) | ✅ working, smoke-tested on a real machine |
+| `human` | the panel itself (always named `you`) | ✅ your seat at the table |
+| `codex` | `codex exec` | ⏳ code ready and fixture-tested — live verification blocked until the free quota is restored (`[BLOCKED]`) |
+
+## Panel commands
+
+| Command | Effect |
+|---|---|
+| `/help` | list commands |
+| `/status` | turn budget (`轮次 used/max`) |
+| `/members` | roster with member types |
+| `/history [n]` | last `n` messages (default `contextHistoryCount`) |
+| `/reload` | re-read `group.json`, start/stop adapters for roster changes |
+| `/steer @x text` | interrupt-style aside to one member (no new round, no budget) |
+| plain text | your message, broadcast to all |
+| `@name …` / `@all …` | your message, addressed |
+
+## Roadmap
+
+- **MCP server (stdio) — generic access**: `group_send` / `group_read` / `group_members` tools so *any* MCP-capable agent joins the room with one line of configuration. This is the v2 headline feature.
+- Localhost HTTP API + token; DeepSeek Harness desktop-API deep integration; `/invite` auto-discovery; web GUI.
+
+## Development
+
+```bash
+npm install
+npm test        # vitest
+npm run build   # tsc → dist/
+```
 
 ## License
 
-MIT
+[MIT](LICENSE) © 2026 MziL-1
