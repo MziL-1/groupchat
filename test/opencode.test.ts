@@ -354,6 +354,15 @@ describe("OpenCodeAdapter 鉴权（服务需 Basic 认证）", () => {
     expect(headers.authorization).toBeUndefined();
   });
 
+  it("auth 为空对象时视为未配置：不发送 authorization 头", async () => {
+    const { adapter, calls } = setup([A], { auth: {} });
+
+    await adapter.deliver(A, "信封", "queue");
+
+    const headers = calls[0].init.headers as Record<string, string>;
+    expect(headers.authorization).toBeUndefined();
+  });
+
   it("默认 sse 工厂的握手请求也携带 authorization 头", async () => {
     const calls: Array<{ url: string; init: RequestInit }> = [];
     const fetchFn = (async (url: any, init?: any) => {

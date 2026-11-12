@@ -151,10 +151,16 @@ export class OpenCodeAdapter implements GroupAdapter {
           ...(this.authHeader ? { authorization: this.authHeader } : {}),
         }));
     this.onNotice = opts.onNotice;
-    this.authHeader = opts.auth
+    // 空对象（无 username 也无 password）必须与“未配置”一致：不发头，
+    // 否则 Basic 编码出 `opencode:` 空口令发给服务。
+    const auth = opts.auth;
+    const authConfigured =
+      auth !== undefined &&
+      (auth.username !== undefined || auth.password !== undefined);
+    this.authHeader = authConfigured
       ? "Basic " +
         Buffer.from(
-          `${opts.auth.username ?? "opencode"}:${opts.auth.password ?? ""}`,
+          `${auth.username ?? "opencode"}:${auth.password ?? ""}`,
         ).toString("base64")
       : undefined;
     this.directory = opts.directory ?? process.cwd();

@@ -19,6 +19,29 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
+/**
+ * Read an integer config field: absent (`undefined`) falls back to
+ * `fallback`; anything present must be an integer ≥ `min`, otherwise the
+ * load fails with a clear error (a fractional/negative `maxTurns` would
+ * otherwise brick the round budget — `0 >= -1` refuses every reply).
+ */
+function readIntField(
+  value: unknown,
+  field: string,
+  path: string,
+  fallback: number,
+  min: number,
+): number {
+  if (value === undefined) return fallback;
+  if (typeof value !== "number" || !Number.isInteger(value) || value < min) {
+    const kind = min > 0 ? "positive" : "non-negative";
+    throw new Error(
+      `Config ${path}: "${field}" must be a ${kind} integer`,
+    );
+  }
+  return value;
+}
+
 export function loadConfig(path: string): GroupConfig {
   const raw = readFileSync(path, "utf8");
 
@@ -59,31 +82,45 @@ export function loadConfig(path: string): GroupConfig {
   const opencode = isRecord(parsed.opencode) ? parsed.opencode : {};
   const commands = isRecord(parsed.commands) ? parsed.commands : {};
   const auth = isRecord(opencode.auth) ? opencode.auth : undefined;
+  const authUsername =
+    auth && typeof auth.username === "string" ? auth.username : undefined;
+  const authPassword =
+    auth && typeof auth.password === "string" ? auth.password : undefined;
+  // 空对象（既无用户名也无口令）= 未配置：否则会被当成“已配置”并发出
+  // 空的 `Basic opencode:` 头。
+  const authConfigured =
+    authUsername !== undefined || authPassword !== undefined;
   const model = isRecord(opencode.model) ? opencode.model : undefined;
 
   return {
-    maxTurns:
-      typeof parsed.maxTurns === "number"
-        ? parsed.maxTurns
-        : DEFAULT_MAX_TURNS,
-    contextHistoryCount:
-      typeof parsed.contextHistoryCount === "number"
-        ? parsed.contextHistoryCount
-        : DEFAULT_CONTEXT_HISTORY_COUNT,
+    maxTurns: readIntField(
+      parsed.maxTurns,
+      "maxTurns",
+      path,
+      DEFAULT_MAX_TURNS,
+      1,
+    ),
+    contextHistoryCount: readIntField(
+      parsed.contextHistoryCount,
+      "contextHistoryCount",
+      path,
+      DEFAULT_CONTEXT_HISTORY_COUNT,
+      0,
+    ),
     members,
     opencode: {
       baseUrl:
         typeof opencode.baseUrl === "string"
           ? opencode.baseUrl
           : DEFAULT_OPENCODE_BASE_URL,
-      ...(auth
+      ...(authConfigured
         ? {
             auth: {
-              ...(typeof auth.username === "string"
-                ? { username: auth.username }
+              ...(authUsername !== undefined
+                ? { username: authUsername }
                 : {}),
-              ...(typeof auth.password === "string"
-                ? { password: auth.password }
+              ...(authPassword !== undefined
+                ? { password: authPassword }
                 : {}),
             },
           }

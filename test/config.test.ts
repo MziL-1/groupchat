@@ -85,6 +85,32 @@ describe("loadConfig", () => {
     expect(loadConfig(path).opencode.auth).toBeUndefined();
   });
 
+  it("treats an empty auth object as absent (no empty Basic header)", () => {
+    const path = writeConfig({ members: [], opencode: { auth: {} } });
+    expect(loadConfig(path).opencode.auth).toBeUndefined();
+  });
+
+  it("rejects non-positive / fractional maxTurns with a clear config error", () => {
+    for (const bad of [-1, 0, 1.5]) {
+      const path = writeConfig({ members: [], maxTurns: bad });
+      expect(() => loadConfig(path)).toThrow(/maxTurns.*positive integer/);
+    }
+  });
+
+  it("rejects negative / fractional contextHistoryCount", () => {
+    for (const bad of [-1, 2.5]) {
+      const path = writeConfig({ members: [], contextHistoryCount: bad });
+      expect(() => loadConfig(path)).toThrow(
+        /contextHistoryCount.*non-negative integer/,
+      );
+    }
+    // 0 是合法值（信封不带历史）
+    expect(
+      loadConfig(writeConfig({ members: [], contextHistoryCount: 0 }))
+        .contextHistoryCount,
+    ).toBe(0);
+  });
+
   it("loads opencode.model (providerID/modelID) when both are strings", () => {
     const path = writeConfig({
       members: [],
