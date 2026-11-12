@@ -129,9 +129,12 @@ export function App({ hub, configPath, history }: AppProps) {
     };
   }, [isRawModeSupported, stdin, handleSubmit, exit, waitUntilRenderFlush]);
 
+  const humanName =
+    hub.cfg.members.find((member) => member.type === "human")?.name ?? "you";
+
   return (
     <Box flexDirection="column">
-      <MessageList rows={rows} />
+      <MessageList rows={rows} human={humanName} />
       <StatusBar hub={hub} />
       <PanelInput onSubmit={handleSubmit} />
     </Box>

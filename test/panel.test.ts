@@ -11,6 +11,15 @@ import { handleCommand } from "../src/panel/commands";
 import { RoundBudget } from "../src/rounds";
 import type { GroupConfig, Member } from "../src/types";
 
+// ink 只有在色彩启用时才输出样式码（测试环境默认无 TTY → 无 ANSI）；
+// 强制色彩让“高亮”断言可执行（@you 行会带 bold 标记码）。
+vi.hoisted(() => {
+  process.env.FORCE_COLOR = "1";
+});
+
+/** ANSI 控制字符（避免源码里出现裸转义字节）。 */
+const ESC = String.fromCharCode(27);
+
 const YOU: Member = { name: "you", type: "human" };
 const CODEX: Member = { name: "codex", type: "codex" };
 
@@ -235,5 +244,38 @@ describe("panel", () => {
     await settle();
 
     expect(spy).toHaveBeenCalledTimes(1);
+  });
+
+  it("agent 消息写 @you → 该行加粗高亮；不带 @you → 不高亮（spec: @you 面板提醒）", async () => {
+    seed("@you look at this", "agent", "oc");
+    seed("nothing addressing you", "agent", "oc");
+
+    const panel = await openPanel();
+    const frame = panel.lastFrame() ?? "";
+
+    // 高亮行 = 外层 kind 颜色里嵌一个 bold 段（bold 开码紧贴行文本）
+    expect(frame).toContain(ESC + "[1moc: @you look at this");
+    expect(frame).toContain("oc: nothing addressing you");
+    expect(frame).not.toContain(ESC + "[1moc: nothing addressing you");
+    panel.unmount();
+  });
+
+  it("高亮名取自配置的 human 成员，不是硬编码的 you", async () => {
+    seed("@boss 请看这个", "agent", "oc");
+    seed("@you 不该高亮", "agent", "oc");
+    const bossCfg = makeCfg([
+      { name: "boss", type: "human" },
+      CODEX,
+    ]);
+    const bossHub = new Hub(bossCfg, {}, history, new RoundBudget(5));
+    const panel = render(
+      createElement(App, { hub: bossHub, configPath, history }),
+    ) as unknown as Panel;
+    await settle();
+    const frame = panel.lastFrame() ?? "";
+
+    expect(frame).toContain(ESC + "[1moc: @boss 请看这个");
+    expect(frame).not.toContain(ESC + "[1moc: @you 不该高亮");
+    panel.unmount();
   });
 });
