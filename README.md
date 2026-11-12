@@ -50,20 +50,26 @@ npm install -g groupchat-hub
 groupchat
 ```
 
-To actually chat with agents, copy the example config and edit it:
+To actually chat with agents, create `group.json` from the example config bundled inside the installed package, edit it, then run `groupchat` again:
 
 ```bash
-cp group.example.json group.json     # Windows: copy group.example.json group.json
-groupchat
+# Linux / macOS
+cp "$(npm root -g)/groupchat-hub/group.example.json" group.json
+```
+
+```powershell
+# Windows (PowerShell)
+Copy-Item "$(npm root -g)\groupchat-hub\group.example.json" group.json
 ```
 
 `group.json` is read from the current working directory. Without it, `groupchat` starts a default single-member room (`you`, type `human`) — no adapters, nothing to configure, useful to poke at the panel (`/help`).
 
-Running from a checkout instead:
+Running from a checkout instead (the example file sits next to you):
 
 ```bash
 npm install
 npm run build
+cp group.example.json group.json     # Windows: copy group.example.json group.json
 node dist/index.js
 ```
 
@@ -76,7 +82,7 @@ See [`group.example.json`](group.example.json) for a complete, copyable example 
 | `maxTurns` | `5` | turn budget per human broadcast |
 | `contextHistoryCount` | `10` | history lines included in each envelope |
 | `members[].name` / `members[].type` | — | roster entry; type ∈ `opencode` · `dsh` · `codex` · `human` |
-| `members[].sessionId` | auto | persisted harness session id (written back automatically) |
+| `members[].sessionId` | — | optional session id to resume; read from `group.json` only — once a session starts, adapters keep its id **in memory for this run** and never write it back to `group.json`, so a new run starts fresh sessions unless you add a `sessionId` yourself |
 | `opencode.baseUrl` | `http://127.0.0.1:4096` | OpenCode server base URL |
 | `opencode.auth.username` / `opencode.auth.password` | — | HTTP Basic credentials for the OpenCode API, if your server requires them |
 | `opencode.model.providerID` / `modelID` | server default | pin the member session's model |
@@ -94,9 +100,9 @@ JSON has no comment syntax, so the example keeps its codex member in a disabled 
 
 ### How the hub invokes each member type
 
-| Member | Invocation | Session reuse |
+| Member | Invocation | Session reuse (within a run) |
 |---|---|---|
-| `opencode` | `POST /api/session/{sid}/prompt` with `metadata.groupchat` (+ SSE `GET /api/event` for replies) | hub-created dedicated session; open it in your OpenCode client to talk as `you` |
+| `opencode` | `POST /api/session/{sid}/prompt` with `metadata.groupchat` (+ SSE `GET /api/event` for replies) | hub-created dedicated session, reused for the rest of this run; open it in your OpenCode client to talk as `you` |
 | `dsh` | `dsh headless --json [--session-id <sid>] --approval-policy never` (envelope via stdin) | `--session-id` |
 | `codex` ⏳ | `codex exec --json [resume <sid>] "<envelope>"` | `resume` subcommand |
 
