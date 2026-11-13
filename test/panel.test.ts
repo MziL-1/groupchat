@@ -4,12 +4,13 @@ import { join } from "node:path";
 import { cleanup, render } from "ink-testing-library";
 import { createElement } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { GroupAdapter } from "../src/adapters/adapter";
 import { History } from "../src/history";
 import { Hub } from "../src/hub";
 import { App } from "../src/panel/app";
 import { handleCommand } from "../src/panel/commands";
 import { RoundBudget } from "../src/rounds";
-import type { GroupConfig, Member } from "../src/types";
+import type { GroupConfig, Member, ModelRef } from "../src/types";
 
 // ink 只有在色彩启用时才输出样式码（测试环境默认无 TTY → 无 ANSI）；
 // 强制色彩让“高亮”断言可执行（@you 行会带 bold 标记码）。
@@ -35,6 +36,24 @@ function makeCfg(members: Member[]): GroupConfig {
 
 const settle = (ms = 40): Promise<void> =>
   new Promise((resolve) => setTimeout(resolve, ms));
+
+/** 具备运行时切模能力的最小假适配器：记录每次 setModel 调用。 */
+class ModelCapableFake implements GroupAdapter {
+  readonly modelCalls: Array<{ member: Member; model: ModelRef | null }> = [];
+
+  async start(): Promise<void> {}
+  async stop(): Promise<void> {}
+  async deliver(
+    _member: Member,
+    _envelope: string,
+    _mode: "queue" | "steer",
+  ): Promise<void> {}
+  onReply(_cb: (memberName: string, text: string) => void): void {}
+
+  setModel(member: Member, model: ModelRef | null): void {
+    this.modelCalls.push({ member, model });
+  }
+}
 
 function count(haystack: string, needle: string): number {
   return haystack.split(needle).length - 1;
@@ -162,6 +181,57 @@ describe("handleCommand", () => {
 
   it("hints at /help for an unknown command", () => {
     expect(handleCommand("/bogus", ctx())).toContain("/help");
+  });
+
+  it("用法行的七种缺参形态", () => {
+    const forms = [
+      "/model",
+      "/model @oc",
+      "/model @oc deepseek",
+      "/model @oc /flash",
+      "/model @oc deepseek/",
+      "/model oc deepseek/flash",
+      "/model @oc deepseek/flash extra",
+    ];
+    for (const line of forms) {
+      expect(handleCommand(line, ctx())).toContain("用法：/model @x provider/model");
+    }
+  });
+
+  it("未知成员回不在名册", () => {
+    expect(handleCommand("/model @nobody p/m", ctx())).toContain(
+      "成员 nobody 不在名册",
+    );
+  });
+
+  it("人类成员回不支持", () => {
+    expect(handleCommand("/model @you p/m", ctx())).toContain(
+      "该成员不支持运行时切模型",
+    );
+  });
+
+  it("成功回显、改状态、不计轮不入历史", () => {
+    const localCfg = makeCfg([{ name: "oc", type: "opencode" }]);
+    const localHub = new Hub(
+      localCfg,
+      { oc: new ModelCapableFake() },
+      history,
+      new RoundBudget(5),
+    );
+    const localCtx = () => ({ hub: localHub, configPath, history });
+
+    const before = history.all().length;
+    const out = handleCommand("/model @oc deepseek/deepseek-flash", localCtx());
+
+    expect(out).toBe(
+      "已切换 oc 的模型：deepseek/deepseek-flash（下一条投递生效）",
+    );
+    expect(history.all().length).toBe(before);
+    expect(localHub.budget.state().used).toBe(0);
+    expect(localHub.modelOf("oc")).toEqual({
+      providerID: "deepseek",
+      modelID: "deepseek-flash",
+    });
   });
 });
 

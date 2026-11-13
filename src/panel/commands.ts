@@ -82,6 +82,23 @@ export function handleCommand(
       // hub.steer already appended the history row — do not echo it again.
       return "steer 已发送";
     }
+    case "/model": {
+      const tokens = arg === "" ? [] : arg.split(/\s+/);
+      if (tokens.length !== 2) return "用法：/model @x provider/model";
+      const mention = /^@(.+)$/.exec(tokens[0]);
+      if (!mention) return "用法：/model @x provider/model";
+      const name = mention[1];
+      const slash = tokens[1].indexOf("/");
+      if (slash <= 0 || slash >= tokens[1].length - 1)
+        return "用法：/model @x provider/model";
+      const providerID = tokens[1].slice(0, slash);
+      const modelID = tokens[1].slice(slash + 1);
+      const member = ctx.hub.cfg.members.find((m) => m.name === name);
+      if (!member) return `成员 ${name} 不在名册`;
+      if (!ctx.hub.setModel(name, { providerID, modelID }))
+        return "该成员不支持运行时切模型";
+      return `已切换 ${name} 的模型：${providerID}/${modelID}（下一条投递生效）`;
+    }
     default:
       return "未知命令，输入 /help 查看帮助";
   }
