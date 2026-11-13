@@ -3,7 +3,7 @@ import { buildEnvelope, parseMentions } from "./addressing.js";
 import type { GroupAdapter } from "./adapters/adapter.js";
 import type { GroupMessage, History } from "./history.js";
 import { RoundBudget } from "./rounds.js";
-import type { GroupConfig, Member } from "./types.js";
+import type { GroupConfig, Member, ModelRef } from "./types.js";
 
 /** Exact notice pushed when the round budget refuses a delivery. */
 const EXHAUSTED_NOTICE = "⏸ 轮次用完，等你发言";
@@ -34,6 +34,12 @@ export class Hub {
   private readonly adapters: Record<string, GroupAdapter>;
   private readonly history: History;
   private readonly factory?: (member: Member) => GroupAdapter | null;
+  /**
+   * 成员名 → 当前模型（模型状态的单一事实来源）：构造与 `/reload`
+   * 回配置默认，`setModel`（`/model` 命令）写入运行时值；适配器侧
+   * 只存自己生效的那份，由 hub 分派保持同步。
+   */
+  private readonly models = new Map<string, ModelRef>();
   private cfg_: GroupConfig;
   /** Round number opened by humanSay calls; 0 before any human speech. */
   private roundNo = 0;
@@ -59,11 +65,45 @@ export class Hub {
         this.warnMissing(member);
       }
     }
+
+    // 模型映射初始化：opencode 成员带回配置默认，其余成员无映射（null）
+    for (const member of cfg.members) {
+      const def = this.defaultModelFor(cfg, member);
+      if (def) this.models.set(member.name, def);
+    }
   }
 
   /** Current config; swapped in place by `reload`. */
   get cfg(): GroupConfig {
     return this.cfg_;
+  }
+
+  /**
+   * 成员当前模型：配置默认或 `/model` 切换后的运行时值；
+   * 无配置且未切换过（含人类与非 opencode 成员）返回 `null`。
+   */
+  modelOf(name: string): ModelRef | null {
+    return this.models.get(name) ?? null;
+  }
+
+  /**
+   * 运行时切换成员模型：先查名册成员与其适配器的 `setModel` 能力，
+   * 任一不满足返回 `false` 且**不改映射**；通过则分派给适配器
+   * （只改状态、下一条投递生效）并更新映射，返回 `true`。
+   */
+  setModel(name: string, model: ModelRef): boolean {
+    const member = this.cfg_.members.find((m) => m.name === name);
+    if (!member) return false;
+    const adapter = this.adapters[name];
+    if (!adapter || typeof adapter.setModel !== "function") return false;
+    adapter.setModel(member, model);
+    this.models.set(name, model);
+    return true;
+  }
+
+  /** 该成员的配置默认：仅 opencode 成员且配置了 `opencode.model` 才有，否则 `null`。 */
+  private defaultModelFor(cfg: GroupConfig, member: Member): ModelRef | null {
+    return member.type === "opencode" ? (cfg.opencode.model ?? null) : null;
   }
 
   /**
@@ -126,7 +166,7 @@ export class Hub {
   }
 
   /**
-   * Swap the config — three cross-cutting behaviors beyond add/remove:
+   * Swap the config — four cross-cutting behaviors beyond add/remove:
    *  1. **Session continuity**: `sessionId`s are carried over by name for
    *     retained members of the same type (`loadConfig` yields fresh
    *     member objects with no id; README promises reuse "for the rest of
@@ -140,6 +180,8 @@ export class Hub {
    *     changed stops its old adapter and gets a new one through the same
    *     `factory` path used for added names (otherwise a dsh→opencode edit
    *     would keep talking through the stale adapter).
+   *  4. **模型复位**: `/model` 的运行时选择不跨 reload 存活——映射按新
+   *     cfg 重建回配置默认，并同步分派给带 `setModel` 能力的适配器。
    *
    * Plain removals stop the removed member's adapter; added members are
    * started via the `factory` constructor param. A factory that has no
@@ -199,6 +241,21 @@ export class Hub {
         this.attach(member.name, adapter);
       } else {
         this.warnMissing(member);
+      }
+    }
+
+    // (5) 模型状态回配置默认——与适配器侧同步复位，两步：
+    // ① 清空映射并按新 cfg 重建（运行时 /model 选择不跨 reload 存活）
+    this.models.clear();
+    for (const member of cfg.members) {
+      const def = this.defaultModelFor(cfg, member);
+      if (def) this.models.set(member.name, def);
+    }
+    // ② 把各自的默认分派给带 setModel 能力的适配器（含本轮工厂新建的）
+    for (const member of cfg.members) {
+      const adapter = this.adapters[member.name];
+      if (adapter && typeof adapter.setModel === "function") {
+        adapter.setModel(member, this.defaultModelFor(cfg, member));
       }
     }
   }

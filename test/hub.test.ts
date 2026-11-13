@@ -6,7 +6,7 @@ import type { GroupAdapter } from "../src/adapters/adapter";
 import { History } from "../src/history";
 import { Hub } from "../src/hub";
 import { RoundBudget } from "../src/rounds";
-import type { GroupConfig, Member } from "../src/types";
+import type { GroupConfig, Member, ModelRef } from "../src/types";
 
 /** Records every deliver call; the test triggers onReply manually. */
 class FakeAdapter implements GroupAdapter {
@@ -56,6 +56,15 @@ class FakeAdapter implements GroupAdapter {
   reply(memberName: string, text: string): void {
     if (!this.cb) throw new Error("hub never registered an onReply callback");
     this.cb(memberName, text);
+  }
+}
+
+/** 具备运行时切模能力的假适配器：记录每次 setModel 调用。 */
+class ModelCapableAdapter extends FakeAdapter {
+  readonly modelCalls: Array<{ member: Member; model: ModelRef | null }> = [];
+
+  setModel(member: Member, model: ModelRef | null): void {
+    this.modelCalls.push({ member, model });
   }
 }
 
@@ -411,5 +420,89 @@ describe("Hub codex downgrade (no adapter in the map)", () => {
 
     expect(() => hub.humanSay("@codex 看下这个")).not.toThrow();
     expect(fakes.get("a")!.deliveries).toHaveLength(0);
+  });
+});
+
+describe("Hub 模型映射（modelOf / setModel）", () => {
+  const DEFAULT_MODEL: ModelRef = {
+    providerID: "deepseek",
+    modelID: "deepseek-flash",
+  };
+
+  /** cfg() 基础上补 opencode.model 配置默认。 */
+  function cfgWithModel(members: Member[]): GroupConfig {
+    const base = cfg(members);
+    return { ...base, opencode: { ...base.opencode, model: DEFAULT_MODEL } };
+  }
+
+  it("模型映射：构造时带回 opencode 配置默认，未配置成员为 null", () => {
+    const { hub } = makeHub(cfgWithModel([A, YOU, CODEX]));
+
+    expect(hub.modelOf("a")).toEqual({
+      providerID: "deepseek",
+      modelID: "deepseek-flash",
+    });
+    expect(hub.modelOf("you")).toBeNull();
+    expect(hub.modelOf("codex")).toBeNull();
+    expect(hub.modelOf("nobody")).toBeNull();
+  });
+
+  it("setModel 分派到适配器并更新映射", () => {
+    const capable = new ModelCapableAdapter();
+    const config = cfg([A]);
+    const hub = new Hub(
+      config,
+      { a: capable },
+      new History(join(dir, "history.jsonl")),
+      new RoundBudget(config.maxTurns),
+    );
+
+    expect(hub.setModel("a", { providerID: "p2", modelID: "m2" })).toBe(true);
+
+    const lastCall = capable.modelCalls.at(-1);
+    expect(lastCall!.member).toBe(A); // 名册对象本身
+    expect(lastCall!.model).toEqual({ providerID: "p2", modelID: "m2" });
+    expect(hub.modelOf("a")).toEqual({ providerID: "p2", modelID: "m2" });
+  });
+
+  it("setModel 对无能力适配器与人类成员返回 false 且映射不变", () => {
+    const { hub } = makeHub(cfg([A, YOU])); // 普通 FakeAdapter：无 setModel 方法
+
+    expect(hub.setModel("a", { providerID: "p2", modelID: "m2" })).toBe(false);
+    expect(hub.setModel("you", { providerID: "p2", modelID: "m2" })).toBe(false);
+    expect(hub.setModel("nobody", { providerID: "p2", modelID: "m2" })).toBe(
+      false,
+    );
+    expect(hub.modelOf("a")).toBeNull();
+    expect(hub.modelOf("you")).toBeNull();
+  });
+
+  it("reload 把映射与适配器一起回配置默认", () => {
+    const DSH: Member = { name: "dsh", type: "dsh" };
+    const aCapable = new ModelCapableAdapter();
+    const dshCapable = new ModelCapableAdapter();
+    const config = cfgWithModel([A, DSH]);
+    const hub = new Hub(
+      config,
+      { a: aCapable, dsh: dshCapable },
+      new History(join(dir, "history.jsonl")),
+      new RoundBudget(config.maxTurns),
+    );
+
+    // 各自切到运行时值
+    expect(hub.setModel("a", { providerID: "p2", modelID: "m2" })).toBe(true);
+    expect(hub.setModel("dsh", { providerID: "p3", modelID: "m3" })).toBe(true);
+    expect(hub.modelOf("a")).toEqual({ providerID: "p2", modelID: "m2" });
+    expect(hub.modelOf("dsh")).toEqual({ providerID: "p3", modelID: "m3" });
+
+    hub.reload(cfgWithModel([A, DSH])); // 同结构的新 cfg
+
+    expect(hub.modelOf("a")).toEqual(DEFAULT_MODEL);
+    expect(hub.modelOf("dsh")).toBeNull();
+    expect(aCapable.modelCalls.at(-1)).toEqual({
+      member: A,
+      model: DEFAULT_MODEL,
+    });
+    expect(dshCapable.modelCalls.at(-1)).toEqual({ member: DSH, model: null });
   });
 });

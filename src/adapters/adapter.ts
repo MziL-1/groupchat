@@ -1,4 +1,4 @@
-import type { Member } from "../types.js";
+import type { Member, ModelRef } from "../types.js";
 
 /**
  * Unified attachment surface every member adapter implements:
@@ -18,4 +18,11 @@ export interface GroupAdapter {
   ): Promise<void>;
   onReply(cb: (memberName: string, text: string) => void): void;
   onHuman?(cb: (text: string) => void): void;
+  /**
+   * 运行时切换该成员下一条投递所用模型（可选能力：缺它的适配器
+   * 由 hub 判为“不支持运行时切模型”，不改既有三方法签名）。
+   * 只改适配器内部状态、不立即生效——实际钉模动作发生在下一条投递；
+   * `model` 为 `null` 表示回到配置/工具默认模型。
+   */
+  setModel?(member: Member, model: ModelRef | null): void;
 }

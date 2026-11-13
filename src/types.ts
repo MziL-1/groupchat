@@ -1,5 +1,11 @@
 export type MemberType = "opencode" | "codex" | "dsh" | "human";
 
+/** 一次模型引用：provider + model，与 OpenCode `/session/{id}/model` 载荷同构。 */
+export interface ModelRef {
+  providerID: string;
+  modelID: string;
+}
+
 export interface Member {
   name: string;
   type: MemberType;
@@ -21,7 +27,7 @@ export interface GroupConfig {
      * it, new sessions inherit OpenCode's default model, which may be a
      * provider unreachable on this machine.
      */
-    model?: { providerID: string; modelID: string };
+    model?: ModelRef;
   };
   commands: { codex: string; dsh: string; dshArgs: string[] };
 }
