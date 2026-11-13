@@ -1,4 +1,4 @@
-import type { Member } from "../types.js";
+import type { Member, ModelRef } from "../types.js";
 import type { GroupAdapter } from "./adapter.js";
 
 /** One SSE frame as handed to the adapter by the injected factory. */
@@ -109,7 +109,8 @@ export class OpenCodeAdapter implements GroupAdapter {
   private readonly onNotice: (t: string) => void;
   private readonly authHeader?: string;
   private readonly directory: string;
-  private readonly model?: { providerID: string; modelID: string };
+  /** 当前钉模目标（可空 = 回到配置/工具默认；`setModel` 可变改写）。 */
+  private model?: ModelRef;
   /** Sessions whose model pin already succeeded — never repeated. */
   private readonly modelApplied = new Set<string>();
   /** Roster members (shared references — session ids write back in place). */
@@ -179,6 +180,17 @@ export class OpenCodeAdapter implements GroupAdapter {
   /** Human typed directly into a member window (no `metadata.groupchat`). */
   onHuman(cb: (text: string) => void): void {
     this.humanCb = cb;
+  }
+
+  /**
+   * 运行时切换该成员下一条投递所用模型：改写钉模目标并撤销该成员
+   * 的“已钉”标记，使下一次 `prepare` 用新目标重新 POST `/model`
+   * （`model` 为 `null` 时回到配置/工具默认，此后不再发起钉模请求）。
+   * 只改内部状态、不立即生效——实际重钉发生在下一条投递。
+   */
+  setModel(member: Member, model: ModelRef | null): void {
+    this.model = model ?? undefined;
+    if (member.sessionId) this.modelApplied.delete(member.sessionId);
   }
 
   /**

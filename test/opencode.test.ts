@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { OpenCodeAdapter } from "../src/adapters/opencode";
-import type { Member } from "../src/types";
+import type { Member, ModelRef } from "../src/types";
 
 const A: Member = { name: "a", type: "opencode", sessionId: "s-a" };
 
@@ -57,6 +57,8 @@ interface SetupOpts {
   respond?: (url: string, init: RequestInit) => Response;
   /** Reconnect backoff base (ms) — tests use a short one. */
   reconnectBaseMs?: number;
+  /** 构造时钉上的模型（`opencode.model` 配置等价物）。 */
+  model?: ModelRef;
 }
 
 function setup(members: Member[] = [A], opts: SetupOpts = {}) {
@@ -78,6 +80,7 @@ function setup(members: Member[] = [A], opts: SetupOpts = {}) {
     sse: fake.factory,
     auth: opts.auth,
     reconnectBaseMs: opts.reconnectBaseMs,
+    model: opts.model,
     onNotice: (t) => notices.push(t),
   });
   adapter.onReply((name, text) => replies.push([name, text]));
@@ -847,5 +850,131 @@ describe("OpenCodeAdapter 会话模型固定（opencode.model 配置）", () => 
     retry.member.sessionId = NEW_SID; // 模拟沿用写回的会话
     await retry.adapter.deliver(retry.member, "信封", "queue");
     expect(ok.calls).toEqual(["pin", "prompt"]);
+  });
+});
+
+describe("OpenCodeAdapter 运行时切模型（setModel）", () => {
+  const SID = "ses_switch1";
+  const MODEL_A: ModelRef = { providerID: "deepseek", modelID: "deepseek-flash" };
+  const MODEL_B: ModelRef = {
+    providerID: "anthropic",
+    modelID: "claude-sonnet-4",
+  };
+
+  /**
+   * fetch 应答：`POST /api/session` 创建固定会话；`POST .../model`
+   * 按 `pinStatuses` 依次取状态码（耗尽后一律 200）——用于模拟
+   * 首钉失败后恢复；prompt 其余调用一律 200。
+   */
+  function respond(pinStatuses: number[] = []) {
+    let pinCount = 0;
+    return (url: string, init: RequestInit): Response => {
+      const method = String(init.method).toUpperCase();
+      if (url.endsWith("/api/session") && method === "POST") {
+        return new Response(JSON.stringify({ data: { id: SID } }), {
+          status: 200,
+        });
+      }
+      if (url.endsWith("/model") && method === "POST") {
+        return new Response("", { status: pinStatuses[pinCount++] ?? 200 });
+      }
+      return new Response("{}", { status: 200 });
+    };
+  }
+
+  /** 从调用记录里筛出 `POST .../model` 钉模请求。 */
+  function pins(calls: Array<{ url: string; init: RequestInit }>) {
+    return calls.filter(
+      (c) =>
+        c.url.endsWith("/model") &&
+        String(c.init.method).toUpperCase() === "POST",
+    );
+  }
+
+  /** 钉模请求体解析后的 `model` 键（线上服务要求 id+providerID 双键）。 */
+  function pinBody(call: { init: RequestInit }) {
+    return JSON.parse(String(call.init.body)).model;
+  }
+
+  it("setModel 后下一条投递用新模型重钉", async () => {
+    const { adapter, calls } = setup([A], { model: MODEL_A, respond: respond() });
+
+    await adapter.deliver(A, "信封1", "queue");
+    expect(pins(calls)).toHaveLength(1);
+    expect(pinBody(pins(calls)[0]!)).toEqual({
+      id: MODEL_A.modelID,
+      providerID: MODEL_A.providerID,
+    });
+
+    adapter.setModel(A, MODEL_B); // 运行时切换：状态改写下一条投递生效
+    await adapter.deliver(A, "信封2", "queue");
+
+    expect(pins(calls)).toHaveLength(2);
+    expect(pinBody(pins(calls)[1]!)).toEqual({
+      id: MODEL_B.modelID,
+      providerID: MODEL_B.providerID,
+    });
+    const prompts = calls.filter((c) => c.url.endsWith("/prompt"));
+    expect(prompts).toHaveLength(2); // prompt POST 照常发生
+  });
+
+  it("setModel(null) 后不再重钉", async () => {
+    const { adapter, calls } = setup([A], { model: MODEL_A, respond: respond() });
+
+    await adapter.deliver(A, "信封1", "queue");
+    expect(pins(calls)).toHaveLength(1); // 初钉成功
+
+    adapter.setModel(A, null); // 回到配置/工具默认模型
+    await adapter.deliver(A, "信封2", "queue");
+
+    expect(pins(calls)).toHaveLength(1); // /model POST 计数不变
+    const prompts = calls.filter((c) => c.url.endsWith("/prompt"));
+    expect(prompts).toHaveLength(2); // prompt POST 仍为 +1
+  });
+
+  it("首钉失败后 setModel 新模型 → 重试用新模型", async () => {
+    const { adapter, calls } = setup([A], {
+      model: MODEL_A,
+      respond: respond([500]), // 首钉失败
+    });
+
+    await expect(adapter.deliver(A, "信封1", "queue")).rejects.toThrow(
+      /模型设置失败: HTTP 500/,
+    );
+    expect(pins(calls)).toHaveLength(1);
+
+    adapter.setModel(A, MODEL_B); // 失败未置位 modelApplied，切换后重试
+    await adapter.deliver(A, "信封2", "queue");
+
+    expect(pins(calls)).toHaveLength(2);
+    expect(pinBody(pins(calls)[1]!)).toEqual({
+      id: MODEL_B.modelID,
+      providerID: MODEL_B.providerID,
+    });
+  });
+
+  it("无会话成员先 setModel 再投递：创建会话即钉新模型", async () => {
+    const noSession: Member = { name: "oc", type: "opencode" };
+    const { adapter, calls } = setup([noSession], {
+      model: MODEL_A,
+      respond: respond(),
+    });
+
+    adapter.setModel(noSession, MODEL_B); // 会话尚未创建
+    await adapter.deliver(noSession, "信封", "queue");
+
+    expect(calls.map((c) => c.url)).toEqual([
+      "http://127.0.0.1:4096/api/session",
+      `http://127.0.0.1:4096/api/session/${SID}/model`,
+      `http://127.0.0.1:4096/api/session/${SID}/prompt`,
+    ]);
+    expect(pinBody(pins(calls)[0]!)).toEqual({
+      id: MODEL_B.modelID,
+      providerID: MODEL_B.providerID,
+    });
+    // 全流程不出现构造时的 A 模型
+    expect(JSON.stringify(calls.map((c) => c.init.body ?? ""))).not.toContain(
+      MODEL_A.modelID,
+    );
   });
 });
