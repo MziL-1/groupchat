@@ -1,4 +1,4 @@
-import type { Member } from "../types.js";
+import type { Member, ModelRef } from "../types.js";
 import type { GroupAdapter } from "./adapter.js";
 import { spawnCli, type KillTreeFn, type SpawnFn } from "./cli.js";
 
@@ -50,6 +50,8 @@ export class CodexAdapter implements GroupAdapter {
   private readonly spawnFn?: SpawnFn;
   private readonly killTree?: KillTreeFn;
   private cb: ((memberName: string, text: string) => void) | null = null;
+  /** 当前钉模目标（只存裸 modelID；可空 = 回 codex 配置默认，`setModel` 可变改写）。 */
+  private modelId?: string;
 
   constructor(opts: CodexAdapterOptions) {
     this.codex = opts.codex;
@@ -69,6 +71,19 @@ export class CodexAdapter implements GroupAdapter {
     this.cb = cb;
   }
 
+  /**
+   * 运行时切换该成员下一条投递所用模型：只存 **裸 `modelID`**——本机
+   * `codex exec --help` 与 `codex exec resume --help` 均确认
+   * `-m, --model <MODEL>`（“Model the agent should use”），codex 的模型
+   * 引用是裸 slug（如 `gpt-5-codex`），provider 由 codex 自身 `config.toml`
+   * 决定，故丢弃 provider 段（真机恢复后复验，若需全串透传是一行改动）。
+   * 只改内部状态、不立即生效——实际 `-m` 挂载发生在下一条投递；
+   * `model` 为 `null` 时清 `modelId`、回到 codex 配置默认模型。
+   */
+  setModel(_member: Member, model: ModelRef | null): void {
+    this.modelId = model?.modelID;
+  }
+
   async deliver(
     member: Member,
     envelope: string,
@@ -79,6 +94,10 @@ export class CodexAdapter implements GroupAdapter {
     // `.cmd` shim → cmd.exe would truncate a multi-line argument.
     const args = ["exec", "--json"];
     if (member.sessionId) args.push("resume", member.sessionId);
+    // 钉模只传裸 modelID（见 setModel 注释：provider 段由 codex config.toml
+    // 决定，依据本机 `codex exec --help`）；`codex exec` 与 `codex exec
+    // resume` 均接受 `-m`，须插在 prompt 标记 "-" 之前。
+    if (this.modelId) args.push("-m", this.modelId);
     args.push("-");
 
     // Collected, not narrowed live: the lines arrive from the spawn seam's

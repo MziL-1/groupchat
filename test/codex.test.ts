@@ -295,3 +295,83 @@ describe("CodexAdapter.deliver", () => {
     expect(replies).toHaveLength(0);
   });
 });
+
+describe("CodexAdapter.setModel（-m 切换）", () => {
+  it("未切换时 argv 无 -m（回归：与既有断言逐字节全等）", async () => {
+    const { adapter, member, spawn } = setup();
+
+    const first = adapter.deliver(member, "第一次信封", "queue");
+    playFixture(spawn);
+    await first;
+    expect(spawn.calls[0]!.args).toEqual(["exec", "--json", "-"]);
+    expect(spawn.calls[0]!.args).not.toContain("-m");
+
+    const second = adapter.deliver(member, "第二次信封", "queue");
+    playFixture(spawn);
+    await second;
+    expect(spawn.calls[1]!.args).toEqual([
+      "exec",
+      "--json",
+      "resume",
+      THREAD_ID,
+      "-",
+    ]);
+    expect(spawn.calls[1]!.args).not.toContain("-m");
+  });
+
+  it("setModel 后 argv 带 -m <modelID> 且不含 provider 前缀", async () => {
+    const { adapter, member, spawn } = setup();
+    adapter.setModel(member, { providerID: "openai", modelID: "gpt-5-codex" });
+
+    // 无会话：-m 插在 "-" 之前
+    const first = adapter.deliver(member, "第一次信封", "queue");
+    playFixture(spawn);
+    await first;
+    expect(spawn.calls[0]!.args).toEqual([
+      "exec",
+      "--json",
+      "-m",
+      "gpt-5-codex",
+      "-",
+    ]);
+    expect(spawn.calls[0]!.args.join(" ")).not.toContain("openai/");
+
+    // 有 sessionId（首轮已回写）：resume 形态，-m 仍在 "-" 之前
+    const second = adapter.deliver(member, "第二次信封", "queue");
+    playFixture(spawn);
+    await second;
+    expect(spawn.calls[1]!.args).toEqual([
+      "exec",
+      "--json",
+      "resume",
+      THREAD_ID,
+      "-m",
+      "gpt-5-codex",
+      "-",
+    ]);
+    expect(spawn.calls[1]!.args.join(" ")).not.toContain("openai/");
+  });
+
+  it("setModel(null) → argv 不再带 -m", async () => {
+    const { adapter, member, spawn } = setup();
+    adapter.setModel(member, { providerID: "openai", modelID: "gpt-5-codex" });
+
+    const first = adapter.deliver(member, "第一次信封", "queue");
+    playFixture(spawn);
+    await first;
+    expect(spawn.calls[0]!.args).toContain("-m");
+
+    adapter.setModel(member, null);
+    const second = adapter.deliver(member, "第二次信封", "queue");
+    playFixture(spawn);
+    await second;
+    expect(spawn.calls[1]!.args).not.toContain("-m");
+    expect(spawn.calls[1]!.args).toEqual([
+      "exec",
+      "--json",
+      "resume",
+      THREAD_ID,
+      "-",
+    ]);
+  });
+});
