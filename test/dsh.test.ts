@@ -1,8 +1,8 @@
 import type { ChildProcess } from "node:child_process";
 import { EventEmitter } from "node:events";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { buildEnvelope } from "../src/addressing";
 import { cmdInvocation, spawnCli, type KillTreeFn, type SpawnFn } from "../src/adapters/cli";
@@ -367,6 +367,171 @@ describe("DshAdapter.deliver", () => {
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
+  });
+});
+
+/**
+ * 本进程在 tmpdir 生成的 `groupchat-<清洗名>-<pid>-*.yml` patch 文件
+ * （文件名含 pid，绝不误伤其他进程/用户的文件）。
+ */
+function listPatchFiles(safeName: string): string[] {
+  const prefix = `groupchat-${safeName}-${process.pid}-`;
+  return readdirSync(tmpdir())
+    .filter((f) => f.startsWith(prefix) && f.endsWith(".yml"))
+    .map((f) => join(tmpdir(), f));
+}
+
+describe("DshAdapter 运行时切模型（setModel → --patch overlay）", () => {
+  const MODEL = { providerID: "deepseek-official", modelID: "deepseek-flash" };
+
+  /** 差集法取本次 setModel 新建的 patch 文件（先于调用拍 before 快照）。 */
+  function newPatchFile(safeName: string, before: string[]): string | null {
+    const created = listPatchFiles(safeName).filter((p) => !before.includes(p));
+    return created[created.length - 1] ?? null;
+  }
+
+  it("setModel 写 id-targeted patch 到 tmpdir", () => {
+    const { adapter } = setup();
+    const member: Member = { name: "oc-dsh", type: "dsh" };
+    const before = listPatchFiles("oc-dsh");
+    try {
+      adapter.setModel(member, MODEL);
+
+      const path = newPatchFile("oc-dsh", before);
+      expect(path).not.toBeNull();
+      expect(dirname(path!)).toBe(tmpdir());
+      expect(path!.endsWith(".yml")).toBe(true);
+      expect(path).toContain("oc-dsh"); // 清洗后的成员名进了文件名
+      const content = readFileSync(path!, "utf8");
+      expect(content).toContain("- id: agent-default-model");
+      expect(content).toContain(JSON.stringify("deepseek-official"));
+      expect(content).toContain(JSON.stringify("deepseek-flash"));
+      // 只有 provider/model 字符串——不含任何密钥字段
+      expect(content).not.toMatch(/key|token|secret|password|auth/i);
+    } finally {
+      for (const p of listPatchFiles("oc-dsh")) rmSync(p, { force: true });
+    }
+  });
+
+  it("切换后投递 argv 带 --patch 且紧跟 headless", async () => {
+    const { adapter, member, spawn } = setup();
+    const before = listPatchFiles("dsh");
+    try {
+      adapter.setModel(member, MODEL);
+      const patch = newPatchFile("dsh", before);
+      expect(patch).not.toBeNull();
+
+      const pending = adapter.deliver(member, "信封", "queue");
+      playFixture(spawn);
+      await pending;
+
+      const args = spawn.calls[0]!.args;
+      expect(args[0]).toBe("headless");
+      expect(args[1]).toBe("--patch");
+      expect(args[2]).toBe(patch);
+      expect(args[2]!.endsWith(".yml")).toBe(true);
+      expect(dirname(args[2]!)).toBe(tmpdir());
+      expect(args).toContain("--json");
+      expect(args[args.length - 1]).toBe("-");
+      expect(args.indexOf("--json")).toBeGreaterThan(args.indexOf("--patch"));
+      // 既有顺序不回归：--patch 之后 dshArgs/--json → --session-id… → 尾部 -
+      expect(args).toEqual([
+        "headless",
+        "--patch",
+        patch!,
+        "--json",
+        "--approval-policy",
+        "never",
+        "-",
+      ]);
+    } finally {
+      for (const p of listPatchFiles("dsh")) rmSync(p, { force: true });
+    }
+  });
+
+  it("未切换时 argv 无 --patch", async () => {
+    const { adapter, member, spawn } = setup();
+
+    const pending = adapter.deliver(member, "信封", "queue");
+    playFixture(spawn);
+    await pending;
+
+    const args = spawn.calls[0]!.args;
+    expect(args[0]).toBe("headless");
+    expect(args).not.toContain("--patch");
+    expect(args).toEqual([
+      "headless",
+      "--json",
+      "--approval-policy",
+      "never",
+      "-",
+    ]);
+  });
+
+  it("setModel(null) 回默认 → argv 不再带 --patch", async () => {
+    const { adapter, member, spawn } = setup();
+    const before = listPatchFiles("dsh");
+    try {
+      adapter.setModel(member, MODEL);
+      expect(newPatchFile("dsh", before)).not.toBeNull();
+
+      const first = adapter.deliver(member, "切换后信封", "queue");
+      playFixture(spawn);
+      await first;
+      expect(spawn.calls[0]!.args).toContain("--patch");
+
+      adapter.setModel(member, null); // 回配置/工具默认模型
+      const second = adapter.deliver(member, "回默认信封", "queue");
+      playFixture(spawn);
+      await second;
+
+      const args = spawn.calls[1]!.args;
+      expect(args[0]).toBe("headless");
+      expect(args).not.toContain("--patch");
+      expect(args).toEqual([
+        "headless",
+        "--json",
+        "--session-id",
+        SESSION_ID,
+        "--approval-policy",
+        "never",
+        "-",
+      ]);
+    } finally {
+      for (const p of listPatchFiles("dsh")) rmSync(p, { force: true });
+    }
+  });
+
+  it("setModel 写入失败不抛出：onNotice 告警且 patchPath 保持未设置", async () => {
+    const { adapter, member, spawn, notices } = setup();
+    // 把 os.tmpdir() 指到不存在的目录 → writeFileSync 同步 ENOENT（控制器裁定：
+    // setModel 绝不把异常抛进 hub，失败走 onNotice 且不改 patchPath）
+    const keys = ["TMPDIR", "TMP", "TEMP"] as const;
+    const saved = keys.map((k) => process.env[k]);
+    const ghost = join(tmpdir(), `groupchat-no-such-${process.pid}`);
+    process.env.TMPDIR = ghost;
+    process.env.TMP = ghost;
+    process.env.TEMP = ghost;
+    try {
+      expect(() => adapter.setModel(member, MODEL)).not.toThrow();
+      expect(
+        notices.some((t) =>
+          t.includes(`dsh 模型 patch 写入失败（${member.name}）`),
+        ),
+      ).toBe(true);
+    } finally {
+      keys.forEach((k, i) => {
+        if (saved[i] === undefined) delete process.env[k];
+        else process.env[k] = saved[i]!;
+      });
+    }
+
+    // patchPath 未被写失败的路径污染 → 投递仍是无 --patch 的默认 argv
+    const pending = adapter.deliver(member, "信封", "queue");
+    playFixture(spawn);
+    await pending;
+    expect(spawn.calls[0]!.args[0]).toBe("headless");
+    expect(spawn.calls[0]!.args).not.toContain("--patch");
   });
 });
 
