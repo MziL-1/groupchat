@@ -195,9 +195,9 @@
   4. `运行时切换后 /help 显示新模型` —— capable hub（本文件内最小定义带记录式 `setModel` 的 fake，同 Task 2 Step 1 的做法）上 `/model @oc p2/m2` 后 `/help` 该行显示 `模型 p2/m2`（映射单一事实的端到端钉）
 - [ ] **Step 2:** `npm test` → FAIL
 - [ ] **Step 3:** 实现 `renderHelp(ctx)` 三段（行格式按 Step 1 断言字面量钉死）：
-  - ① `可用命令：` + 七行表——每行 ` /name 用途`，`/model` 行尾带例子；`/reload` 行说明含 `运行时模型回配置默认`
+  - ① `可用命令：` + 七行表——每行 `/name 用途`（勘误 2026-11-16：原稿误写前导空格 ` /name`——旧 `HELP` 行如 `/help 帮助` 无前导空格、无断言钉定，评审 Minor #1 据此闭环，实现无需改动），`/model` 行尾带例子；`/reload` 行说明含 `运行时模型回配置默认`
   - ② `群规则：` + 三行——不带 @ 广播/带 @ 只达被 @ 成员；你每说一句开一轮、被 @ 回复耗 1 轮、耗尽显示 ⏸（保留 `轮次用完` 子串）；`信封 = 群规则 + 最近 ${ctx.hub.cfg.contextHistoryCount} 条历史`
-  - ③ `名册 ${members.length} 人 · 工作目录 ${process.cwd()}：` + 每成员一行：适配器类型 → `${name} (${type}) · 模型 ${modelOf ? providerID+"/"+modelID : "默认"} · 会话 ${sessionId ? "已建立" : "未建立"}`；`human` → `${name} (human) · —`
+  - ③ `名册 ${members.length} 人 · 工作目录 ${process.cwd()}：` + 每成员一行：适配器类型 → `${name} (${type}) · 模型 ${modelOf ? providerID+"/"+modelID : "默认"} · ${sessionId ? "会话已建立" : "会话未建立"}`（勘误 2026-11-16：原稿 `会话 ${…}` 带空格与 Step 1 断言字面量 `会话已建立` 矛盾——按"测试字面量为准"取无空格，实现已如此）；`human` → `${name} (human) · —`
   - `case "/help": return renderHelp(ctx);`，删除 `HELP` 常量
   - README 命令表在 `/steer` 行前插 `| `/model @x provider/model` | switch the member's model for its next delivery (runtime only) |`，`/help` 行改为 `full reference: commands, group rules, roster`
 - [ ] **Step 4:** `npm test` → PASS；`npm run build` → 0 错误
