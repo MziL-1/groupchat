@@ -187,8 +187,27 @@ export class OpenCodeAdapter implements GroupAdapter {
    * 的“已钉”标记，使下一次 `prepare` 用新目标重新 POST `/model`
    * （`model` 为 `null` 时回到配置/工具默认，此后不再发起钉模请求）。
    * 只改内部状态、不立即生效——实际重钉发生在下一条投递。
+   *
+   * 清空到“无默认”时的回退告警：oc 服务没有会话级模型重置接口，
+   * 已钉会话在保留的 session 里会一直跑切换后的模型——配置里没有
+   * `opencode.model` 可供重钉回退（`/help` 却渲染“默认”），属静默
+   * 分叉，故在“此前有模型在效 + 至少一个会话已钉”的清空时刻推
+   * `onNotice` 告警，提示重启 oc 会话才能恢复工具默认。有配置默认
+   * 时 hub 分派的是非空模型、走正常重钉路径，不触发此告警。
    */
   setModel(member: Member, model: ModelRef | null): void {
+    if (
+      model === null &&
+      this.model !== undefined &&
+      this.modelApplied.size > 0
+    ) {
+      const names = [...this.modelApplied]
+        .map((sid) => this.bySession.get(sid)?.name ?? sid)
+        .join("、");
+      this.onNotice(
+        `oc 会话已钉模型，但无配置默认可回退（${names}）——重启 oc 会话后恢复工具默认`,
+      );
+    }
     this.model = model ?? undefined;
     if (member.sessionId) this.modelApplied.delete(member.sessionId);
   }

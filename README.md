@@ -129,6 +129,8 @@ JSON has no comment syntax, so the example keeps its codex member in a disabled 
 | plain text | your message, broadcast to all |
 | `@name …` / `@all …` | your message, addressed |
 
+Note: with no configured `opencode.model`, `/reload` cannot restore an oc session's previous model (the live oc service has no session-model reset API) — restart that oc session to return to the tool default; the reload shows a warning naming the affected sessions.
+
 ## Roadmap
 
 - **MCP server (stdio) — generic access**: `group_send` / `group_read` / `group_members` tools so *any* MCP-capable agent joins the room with one line of configuration. This is the v2 headline feature.

@@ -1,6 +1,11 @@
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { OpenCodeAdapter } from "../src/adapters/opencode";
-import type { Member, ModelRef } from "../src/types";
+import { History } from "../src/history";
+import { Hub } from "../src/hub";
+import { RoundBudget } from "../src/rounds";
+import type { GroupConfig, Member, ModelRef } from "../src/types";
 
 const A: Member = { name: "a", type: "opencode", sessionId: "s-a" };
 
@@ -976,5 +981,72 @@ describe("OpenCodeAdapter 运行时切模型（setModel）", () => {
     expect(JSON.stringify(calls.map((c) => c.init.body ?? ""))).not.toContain(
       MODEL_A.modelID,
     );
+  });
+
+  it("无配置默认可回退：已钉会话的 setModel(null) 推告警，且此后不重钉", async () => {
+    const { adapter, calls, notices } = setup([A], {
+      model: MODEL_A,
+      respond: respond(),
+    });
+
+    await adapter.deliver(A, "信封1", "queue");
+    expect(pins(calls)).toHaveLength(1); // 初钉成功
+
+    adapter.setModel(A, MODEL_B); // 运行时 /model 切换
+    await adapter.deliver(A, "信封2", "queue");
+    expect(pins(calls)).toHaveLength(2); // 重钉到新模型
+
+    adapter.setModel(A, null); // /reload 且 group.json 无 opencode.model
+    expect(
+      notices.some((t) => t.includes("无配置默认可回退") && t.includes("a")),
+    ).toBe(true); // 告警点名被钉会话的成员
+
+    await adapter.deliver(A, "信封3", "queue");
+    expect(pins(calls)).toHaveLength(2); // 清空语义不变：不再发起钉模请求
+    const prompts = calls.filter((c) => c.url.endsWith("/prompt"));
+    expect(prompts).toHaveLength(3); // prompt 投递照常
+  });
+
+  it("从未钉过模的 setModel(null) 不告警", () => {
+    // 无配置默认、也从未投递过 → 本就没有可回退的钉模状态
+    const bare = setup([A], { respond: respond() });
+    bare.adapter.setModel(A, null);
+    expect(bare.notices).toHaveLength(0);
+
+    // 有配置默认但从未投递（modelApplied 为空）→ 同样不告警
+    const configured = setup([A], { model: MODEL_A, respond: respond() });
+    configured.adapter.setModel(A, null);
+    expect(configured.notices).toHaveLength(0);
+  });
+
+  it("reload 无 opencode.model：hub 分派 setModel(null) 触发告警并停钉", async () => {
+    const { adapter, calls, notices } = setup([A], { respond: respond() });
+    const config: GroupConfig = {
+      maxTurns: 5,
+      contextHistoryCount: 10,
+      members: [A],
+      opencode: { baseUrl: "http://127.0.0.1:4096" },
+      commands: { codex: "codex", dsh: "dsh", dshArgs: [] },
+    };
+    const hub = new Hub(
+      config,
+      { a: adapter },
+      new History(join(tmpdir(), "groupchat-oc-reload.jsonl")),
+      new RoundBudget(config.maxTurns),
+    );
+
+    // 运行时切换并投递一次 → 会话钉在 MODEL_B
+    expect(hub.setModel("a", MODEL_B)).toBe(true);
+    await adapter.deliver(A, "信封1", "queue");
+    expect(pins(calls)).toHaveLength(1);
+
+    // /reload 重读无 opencode.model 的 cfg → 分派 setModel(member, null)
+    hub.reload({ ...config, members: [...config.members] });
+
+    expect(notices.some((t) => t.includes("无配置默认可回退"))).toBe(true);
+    expect(hub.modelOf("a")).toBeNull();
+
+    await adapter.deliver(A, "信封2", "queue");
+    expect(pins(calls)).toHaveLength(1); // 告警后语义不变：不重钉
   });
 });
