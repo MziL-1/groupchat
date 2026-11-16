@@ -119,11 +119,12 @@ JSON has no comment syntax, so the example keeps its codex member in a disabled 
 
 | Command | Effect |
 |---|---|
-| `/help` | list commands |
+| `/help` | full reference: commands, group rules, roster |
 | `/status` | turn budget (`轮次 used/max`) |
 | `/members` | roster with member types |
 | `/history [n]` | last `n` messages (default `contextHistoryCount`) |
 | `/reload` | re-read `group.json`, start/stop adapters for roster changes |
+| `/model @x provider/model` | switch the member's model for its next delivery (runtime only) |
 | `/steer @x text` | interrupt-style aside to one member (no new round, no budget) |
 | plain text | your message, broadcast to all |
 | `@name …` / `@all …` | your message, addressed |

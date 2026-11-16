@@ -129,6 +129,58 @@ describe("handleCommand", () => {
     expect(out).toContain("/steer @x 文本");
   });
 
+  it("命令表含 /model 用法与例子", () => {
+    const out = handleCommand("/help", ctx());
+    expect(out).toContain("/model @x provider/model");
+    expect(out).toContain("例：/model @oc deepseek/deepseek-flash");
+  });
+
+  it("群规则段", () => {
+    const out = handleCommand("/help", ctx());
+    expect(out).toContain("群规则");
+    expect(out).toContain("只有被 @ 的成员收到");
+    expect(out).toContain("轮次用完");
+    expect(out).toContain("信封 = 群规则 + 最近 10 条历史");
+  });
+
+  it("名册段渲染模型/会话/工作目录", () => {
+    const localCfg = makeCfg([
+      { name: "oc", type: "opencode", sessionId: "s-oc" },
+      { name: "you", type: "human" },
+      { name: "dsh", type: "dsh" },
+    ]);
+    localCfg.opencode.model = {
+      providerID: "deepseek",
+      modelID: "deepseek-flash",
+    };
+    const localHub = new Hub(localCfg, {}, history, new RoundBudget(5));
+    const out = handleCommand("/help", { hub: localHub, configPath, history });
+
+    expect(out).toContain(`名册 3 人 · 工作目录 ${process.cwd()}`);
+    expect(out).toContain(
+      "oc (opencode) · 模型 deepseek/deepseek-flash · 会话已建立",
+    );
+    expect(out).toContain("you (human) · —");
+    expect(out).toContain("dsh (dsh) · 模型 默认 · 会话未建立");
+  });
+
+  it("运行时切换后 /help 显示新模型", () => {
+    const localCfg = makeCfg([{ name: "oc", type: "opencode" }]);
+    const localHub = new Hub(
+      localCfg,
+      { oc: new ModelCapableFake() },
+      history,
+      new RoundBudget(5),
+    );
+    const localCtx = () => ({ hub: localHub, configPath, history });
+
+    const switched = handleCommand("/model @oc p2/m2", localCtx());
+    expect(switched).toContain("已切换 oc 的模型：p2/m2");
+
+    const out = handleCommand("/help", localCtx());
+    expect(out).toContain("模型 p2/m2");
+  });
+
   it("shows roster names and types for /members", () => {
     const out = handleCommand("/members", ctx());
     expect(out).toContain("名册 2 人");

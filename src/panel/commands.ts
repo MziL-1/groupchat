@@ -9,15 +9,51 @@ export interface CommandContext {
   history: History;
 }
 
-const HELP = [
-  "可用命令：",
-  "/help 帮助",
-  "/status 轮次预算",
-  "/members 名册",
-  "/history [n] 最近消息",
-  "/reload 重载配置",
-  "/steer @x 文本插话",
-].join("\n");
+/**
+ * `/help` 全量参考，三段渲染：
+ * ① 可用命令（七行，`/model` 行尾带例子，`/reload` 行说明运行时模型回配置默认）；
+ * ② 群规则（@ 寻址、轮次消耗、信封构成，条数取 `cfg.contextHistoryCount`）；
+ * ③ 名册（每成员当前模型与会话状态——模型读 `hub.modelOf`，
+ * 即配置默认或 `/model` 运行时切换后的单一事实）。
+ */
+function renderHelp(ctx: CommandContext): string {
+  const members = ctx.hub.cfg.members;
+
+  const commands = [
+    "可用命令：",
+    "/help 帮助",
+    "/status 轮次预算",
+    "/members 名册",
+    "/history [n] 最近消息",
+    "/model @x provider/model 切换成员模型，下一条投递生效；例：/model @oc deepseek/deepseek-flash",
+    "/reload 重载配置，运行时模型回配置默认",
+    "/steer @x 文本插话",
+  ];
+
+  const rules = [
+    "群规则：",
+    "不带 @ 广播给全员，带 @ 只有被 @ 的成员收到",
+    "你每说一句开一轮，被 @ 的回复耗 1 轮，轮次用完显示 ⏸ 等你发言",
+    `信封 = 群规则 + 最近 ${ctx.hub.cfg.contextHistoryCount} 条历史`,
+  ];
+
+  const roster = members.map((member) => {
+    if (member.type === "human") return `${member.name} (human) · —`;
+    const model = ctx.hub.modelOf(member.name);
+    const modelText = model ? `${model.providerID}/${model.modelID}` : "默认";
+    const sessionText = member.sessionId ? "已建立" : "未建立";
+    return `${member.name} (${member.type}) · 模型 ${modelText} · 会话${sessionText}`;
+  });
+
+  return [
+    ...commands,
+    "",
+    ...rules,
+    "",
+    `名册 ${members.length} 人 · 工作目录 ${process.cwd()}：`,
+    ...roster,
+  ].join("\n");
+}
 
 function formatMessages(messages: GroupMessage[]): string {
   if (messages.length === 0) return "（暂无消息）";
@@ -46,7 +82,7 @@ export function handleCommand(
 
   switch (cmd) {
     case "/help":
-      return HELP;
+      return renderHelp(ctx);
     case "/status": {
       const state = ctx.hub.budget.state();
       return `轮次 ${state.used}/${state.max} · ${state.active ? "进行中" : "未开始"}`;
