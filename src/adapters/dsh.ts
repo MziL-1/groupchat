@@ -14,7 +14,11 @@ let patchSeq = 0;
 export interface DshAdapterOptions {
   /** `cfg.commands.dsh` — the dsh launcher path (a `.cmd` on Windows). */
   dsh: string;
-  /** `cfg.commands.dshArgs` — appended right after `headless`. */
+  /**
+   * `cfg.commands.dshArgs` — 排在 `headless` 与（切换过模型时的）
+   * `--patch <file>` 之后：实际顺序为 `headless` → `--patch <file>`
+   * （切换时）→ `dshArgs`。
+   */
   dshArgs?: string[];
   /** Per-delivery kill deadline; defaults to 120 s. */
   timeoutMs?: number;
@@ -111,7 +115,9 @@ export class DshAdapter implements GroupAdapter {
    * 只改内部状态、不立即生效——实际钉模发生在下一条投递；
    * `model` 为 `null` 时清 `patchPath`、回到配置/工具默认模型。
    * 写失败绝不能抛进 hub（hub 会把异常直推面板）：走 `onNotice`
-   * 告警并让 `patchPath` 保持未设置（不引用可能残缺的文件）。
+   * 告警并把 `patchPath` 清为未设置——首次切换失败即无 patch 可用，
+   * 重复切换失败则连同此前有效的 patch 一起丢弃、回退到默认模型
+   * （不引用可能残缺的文件）。
    */
   setModel(member: Member, model: ModelRef | null): void {
     if (model === null) {
