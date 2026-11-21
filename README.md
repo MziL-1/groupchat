@@ -92,6 +92,8 @@ See [`group.example.json`](group.example.json) for a complete, copyable example 
 
 > ⚠️ **`group.json` can contain credentials** (`opencode.auth.password`). It is listed in `.gitignore` — keep it there and never commit real secrets. `group.example.json` ships placeholder values only.
 
+> ℹ️ **The dsh member resolves its API key from the launch environment.** `dsh headless` reads `DEEPSEEK_API_KEY` from the process environment or a project `.env` file; a key saved through the Harness Models page (stored in `$DSH_HOME/.credentials.yaml`) was **not** resolved by headless runs (verified on a real machine, 2026-11-21). Put `DEEPSEEK_API_KEY=...` in a `.env` at the project root — `.env` is listed in `.gitignore`, keep it there — or export the variable before starting GroupChat.
+
 JSON has no comment syntax, so the example keeps its codex member in a disabled `_codex_member_disabled` field instead of a commented-out block. To enable codex, put this object into `members`:
 
 ```json

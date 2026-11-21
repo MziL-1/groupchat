@@ -2,3 +2,5 @@ node_modules
 dist
 group-history.jsonl
 group.json
+.env
+.env.local
