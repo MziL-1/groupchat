@@ -157,6 +157,7 @@
 - [ ] **Step 6:** Commit `feat: dsh model switch via config patch overlay`
 
 ### Task 5: codex 适配器 `-m` 切换（fixture，真机仍 `[BLOCKED]`）
+> 真机 BLOCKED 诊断更新（2026-11-21）：非额度问题——`codex exec` 卡死的真因是登录 token 刷新返回 403 `unsupported_country_region_territory`（地区限制，日志证据：`codex_login::auth::manager: Failed to refresh token`），本机代理 `127.0.0.1:7897` 未运行。复验前置条件：启动代理并设 `HTTPS_PROXY`，或改用不受限网络；fixture 锁定的 `-m` 裸 modelID 语义待此时复验。
 
 **Files:**
 - Modify: `src/adapters/codex.ts`
