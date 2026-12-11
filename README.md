@@ -73,6 +73,24 @@ cp group.example.json group.json     # Windows: copy group.example.json group.js
 node dist/index.js
 ```
 
+### Deploying to another machine
+
+The repository is private — `git clone` needs your GitHub credentials on the target machine (`gh auth login`, an SSH key, or a PAT).
+
+`group.json` and `.env` are **deliberately not in the repository** (they hold credentials). Move them over a trusted channel (USB stick, LAN transfer), never through an untrusted one. From scratch instead:
+
+1. `git clone https://github.com/MziL-1/groupchat.git && cd groupchat`
+2. `npm install && npm run build`
+3. `cp group.example.json group.json` (Windows: `copy group.example.json group.json`), then edit it for this machine:
+   - `commands.dsh` — the actual DeepSeek Harness path on this machine (the example points at a Windows install)
+   - `opencode.baseUrl` / `opencode.auth` — if your OpenCode server differs
+   - the roster (`members`) you want here
+4. Create `.env` next to `group.json` with `DEEPSEEK_API_KEY=...` if you use the dsh member (see the ℹ️ note below)
+5. Start the per-member prerequisites: `opencode serve` for `opencode` members, the Harness installed for `dsh` members, a proxy for `codex` (region-blocked otherwise)
+6. `node dist/index.js`
+
+The npm global path (`npm install -g groupchat-hub`) is **not usable yet** — the package is not published; use the checkout flow above.
+
 ## Configuration (`group.json`)
 
 See [`group.example.json`](group.example.json) for a complete, copyable example (opencode + dsh + you; the codex member is present but disabled).
@@ -115,7 +133,7 @@ JSON has no comment syntax, so the example keeps its codex member in a disabled 
 | `opencode` | OpenCode server (SSE + prompt API) | ✅ working, smoke-tested on a real machine |
 | `dsh` | DeepSeek Harness CLI (`dsh headless`) | ✅ working, smoke-tested on a real machine |
 | `human` | the panel itself (always named `you`) | ✅ your seat at the table |
-| `codex` | `codex exec` | ⏳ code ready and fixture-tested — live verification blocked until the free quota is restored (`[BLOCKED]`) |
+| `codex` | `codex exec` | ✅ code + live `-m` model switch verified on a real machine (2026-11-21); requires a proxy (`HTTPS_PROXY`) — OpenAI rejects this region with 403 otherwise. Disabled in the example config |
 
 ## Panel commands
 
