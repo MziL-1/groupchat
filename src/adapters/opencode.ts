@@ -59,8 +59,31 @@ export interface OpenCodeAdapterOptions {
 }
 
 /** True for a non-null, non-array object. */
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
+function isRecord(value: unknown): value is Record<string, unknown>{
+  return typeof value === "object" && value !==null && !Array.isArray(value);
+}
+
+/**
+ * HTTP Basic headervalue for an OpenCode service credential, or
+ * `undefined` when none is configured. The empty object (`{}`) countsas
+ * unconfigured — otherwise it would encode a bare `Basic opencode:` with
+ * an empty password. Shared by the adapter (prompt/event routes) and the
+ * session lister (`GET /api/session`), so both sides can never disagree
+ * about what "configured" means.
+ */
+export function basicAuthHeader(
+  auth?: { username?: string; password?: string },
+): string | undefined {
+  const configured =
+    auth !== undefined &&
+    (auth.username !== undefined || auth.password !== undefined);
+  if (!configured) return undefined;
+  return (
+    "Basic " +
+    Buffer.from(`${auth.username ??"opencode"}:${auth.password ?? ""}`).toString(
+      "base64",
+    )
+  );
 }
 
 /** Non-empty string extractor for loosely-typed event payloads. */
@@ -154,16 +177,7 @@ export class OpenCodeAdapter implements GroupAdapter {
     this.onNotice = opts.onNotice;
     // 空对象（无 username 也无 password）必须与“未配置”一致：不发头，
     // 否则 Basic 编码出 `opencode:` 空口令发给服务。
-    const auth = opts.auth;
-    const authConfigured =
-      auth !== undefined &&
-      (auth.username !== undefined || auth.password !== undefined);
-    this.authHeader = authConfigured
-      ? "Basic " +
-        Buffer.from(
-          `${auth.username ?? "opencode"}:${auth.password ?? ""}`,
-        ).toString("base64")
-      : undefined;
+    this.authHeader = basicAuthHeader(opts.auth);
     this.directory = opts.directory ?? process.cwd();
     this.model = opts.model;
     this.reconnectBaseMs = opts.reconnectBaseMs ?? 500;

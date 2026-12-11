@@ -7,6 +7,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- **Input cursor** — the `> ` prompt now renders a blinking inverse-video
+  block at the caret, so what you type is visible instead of an invisible
+  append. The editor is append-only (no arrow keys), so the block always
+  sits at the end of the value; it stays lit when stdin is piped, where
+  there is no raw mode to blink from and nothing is being typed anyway.
+- **`/sessions` and `/add`** — attach OpenCode windows you already have open
+  instead of letting the hub create a dedicated session for each member.
+  `/sessions` lists the configured service's sessions (title · workspace ·
+  last active, most recent 20) and `/add 序号|ses_id [名字]` joins one to the
+  roster, persisting it to `group.json` and hot-reloading so the member keeps
+  its own workspace, history and model. The index resolves against the list
+  that was displayed (a re-fetch could re-sort and attach the wrong window);
+  names default to a title/workspace slug restricted to the `@mention`
+  alphabet, and a session already on the roster is rejected before any write.
+
 ### Fixed
 
 - OpenCode adapters are now scoped to their own member: with two or more

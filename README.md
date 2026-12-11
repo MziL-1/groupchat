@@ -143,6 +143,8 @@ JSON has no comment syntax, so the example keeps its codex member in a disabled 
 | `/status` | turn budget (`轮次 used/max`) |
 | `/members` | roster with member types |
 | `/history [n]` | last `n` messages (default `contextHistoryCount`) |
+| `/sessions` | list the OpenCode sessions on the configured service (title · workspace · last active, most recent 20) |
+| `/add 序号\|ses_id [名字]` | attach an **existing** window's session to the roster and persist it to `group.json` (name defaults to a slug of the title/workspace) |
 | `/reload` | re-read `group.json`, start/stop adapters for roster changes |
 | `/model @x provider/model` | switch the member's model for its next delivery (runtime only) |
 | `/steer @x text` | interrupt-style aside to one member (no new round, no budget) |
@@ -150,6 +152,35 @@ JSON has no comment syntax, so the example keeps its codex member in a disabled 
 | `@name …` / `@all …` | your message, addressed |
 
 Note: with no configured `opencode.model`, `/reload` cannot restore an oc session's previous model (the live oc service has no session-model reset API) — restart that oc session to return to the tool default; the reload shows a warning naming the affected sessions.
+
+### Attaching the windows you already have open
+
+`/add` joins an **existing** session instead of letting the hub create a
+dedicated one, so the member keeps its own workspace and history — you
+continue that window's task from the room:
+
+```text
+/sessions                →  [3] 群聊在线回复测试 · D:\CLIProxyAPI · 12-11 16:35
+/add 3 cli               →  已加入 cli (opencode) · 会话 ses_… · D:\CLIProxyAPI
+/add ses_9f2c… other     →  same, addressed by id (no /sessions needed)
+@cli 继续你刚才那个任务
+```
+
+- `/sessions` reads `GET {opencode.baseUrl}/api/session` with the configured
+  Basic auth and sorts by last view, so the windows you have open sort to the
+  top; the most recent 20 are printed, while the index still addresses the
+  full list.
+- `/add 序号` resolves against **the list you were shown** — a re-fetch could
+  re-sort (any new message moves a session) and attach the wrong window.
+- The member is written to `group.json` first, then hot-reloaded, so it
+  survives a restart. Names default to a slug of the title/workspace and must
+  match `[A-Za-z0-9_-]` (the `@mention` alphabet); collisions get a `-2`
+  suffix.
+- Attaching a session that is already on the roster (under any name) is
+  rejected before the file is written — one window, one member.
+- Typing directly in an attached window still counts as your own group speech
+  (no `metadata.groupchat` marker), and `opencode.model`, when configured, is
+  re-pinned onto attached sessions like any other member.
 
 ## Roadmap
 

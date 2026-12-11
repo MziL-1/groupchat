@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { Box, render, useApp, useStdin } from "ink";
 import { History, type GroupMessage } from "../history.js";
 import type { Hub } from "../hub.js";
+import type { SessionCache } from "../opencodeSessions.js";
 import { PanelInput } from "./input.js";
 import { MessageList, type PanelRow } from "./messageList.js";
 import { StatusBar } from "./statusBar.js";
@@ -45,6 +46,9 @@ export interface AppProps {
 export function App({ hub, configPath, history }: AppProps) {
   const [rows, setRows] = useState<PanelRow[]>([]);
   const cursor = useRef({ messages: 0, notices: 0 });
+  // Last `/sessions` listing, shared across keystrokes: `/add 序号` must
+  // index exactly the list the human was shown, not a later re-sorted fetch.
+  const sessions = useRef<SessionCache>({ list: [] });
 
   const refresh = useCallback(() => {
     const messages = history.all();
@@ -68,17 +72,30 @@ export function App({ hub, configPath, history }: AppProps) {
     (raw: string) => {
       const line = raw.trim();
       if (line === "") return;
-      const echo = handleCommand(line, { hub, configPath, history });
+      const echo: string | null | Promise<string> = handleCommand(line, {
+        hub,
+        configPath,
+        history,
+        sessions: sessions.current,
+      });
       if (echo === null) {
         hub.humanSay(line);
         refresh();
-      } else {
+      } else if (typeof echo === "string") {
         // rows from the command's side effects first, echo last
         refresh();
-        setRows((prev) => [...prev, { kind: "system", text: echo }]);
+        setRows((prev) =>[...prev, { kind: "system", text: echo }]);
+      } else {
+        // `/sessions` awaits the network: renderits echo when it lands,
+        // so the listing appears after its acknowledgment instead of
+        // racing theflow.
+        void echo.then((text) => {
+          refresh();
+          setRows((prev) => [...prev, { kind:"system", text }]);
+        });
       }
     },
-    [hub, configPath, history, refresh],
+    [hub, configPath, history, sessions, refresh],
   );
 
   // Piped / non-TTY stdin: raw mode is unavailable (ink would throw in

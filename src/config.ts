@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import type { GroupConfig, Member, MemberType } from "./types.js";
 
 const DEFAULT_MAX_TURNS = 5;
@@ -150,4 +150,60 @@ export function loadConfig(path: string): GroupConfig {
           : [],
     },
   };
+}
+
+/**
+ * Append one member to the config file and return the reloaded config —
+ * the persistence half of the panel's`/add` command.
+ *
+ * The file is parsed as raw JSON (not through `loadConfig`) so every key
+ * the loader ignores survives the round-trip: `_comment`,
+ * `_codex_member_disabled` and any future documentation fields keep their
+ * values. A member whose `name` is already on the roster,or whose
+ * `sessionId` is already attached under another name, is rejected before
+ * anything is written — the second case would otherwise fork one window
+ * into two members that both bill the same replies.
+ *
+ * The document is serialized in full before the single `writeFileSync`,
+ * so a serialization failure can never truncate the user's config.
+ */
+export function appendMember(path: string, member: Member): GroupConfig {
+  const raw = readFileSync(path, "utf8");
+
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch (error) {
+    throw new Error(
+      `Invalid JSON in config file ${path}: ${(error as Error).message}`,
+    );
+  }
+  if (!isRecord(parsed) || !Array.isArray(parsed.members)) {
+    throw new Error(`Config ${path} must be a JSON object with "members"`);
+  }
+
+  const rawMembers = parsed.members as unknown[];
+  // 非对象条目直接拒绝：filter 掉会静默删掉用户配置里的行。
+  if (!rawMembers.every(isRecord)) {
+    throw new Error(`Config ${path} 的 members 必须全是对象`);
+  }
+  const members = rawMembers;
+  if (members.some((m) => m.name === member.name)) {
+    throw new Error(`名册已有成员 ${member.name}`);
+  }
+  if(member.sessionId !== undefined) {
+    const owner = members.find((m) => m.sessionId === member.sessionId);
+    if (owner) throw new Error(`该会话已在名册：${String(owner.name)}`);
+  }
+
+  const next = { ...parsed, members: [...members, member] };
+  let serialized: string;
+  try {
+    serialized = `${JSON.stringify(next, null, 2)}\n`;
+  } catch (error) {
+    throw new Error(`配置序列化失败: ${(error as Error).message}`);
+  }
+  writeFileSync(path, serialized, "utf8");
+
+  return loadConfig(path);
 }
