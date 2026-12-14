@@ -57,7 +57,7 @@
   1. 在 `E:\GroupChat` 开终端跑 `node dist/index.js`（或另开一个终端，面板保持运行）；
   2. 在 OpenCode 客户端打开成员 `oc` 的专用会话（hub 启动时自动创建，OpenCode 会话列表中目录为 `E:\GroupChat` 的最新会话即是）；
   3. 在该会话里直接输入一句话，例如 `人类窗口插话测试`。
-- **预期**：面板消息流把它显示为 `you: 人类窗口插话测试`（from=you 的群发言，开新一轮）；若消息里带 `@dsh`/`@oc` 会按寻址投递。
+- **预期**：面板消息流把它显示为 `you: 人类窗口插话测试`（from=you 的群发言，开新一轮）；**不带 `@` 时不投递任何成员**——该会话里已有原文，回投会让同一条消息出现两遍；带 `@dsh`/`@oc` 会按寻址投递。
 - **判定依据**：适配器监听 `session.inbox.enqueued`，只有人类直发（**无** `metadata.groupchat` 标记）的用户消息才走 `onHuman` → `hub.humanSay`；hub 注入的信封恒带标记被过滤（有单测）。
 - **结果**：✅ 服务侧真实路径已自动验证（run3）；**OpenCode UI 打字的人工路径仍【待用户配合】**。
 - **证据（run3 自动化）**：`drive.mjs` 以 Basic 直调 `POST /api/session/{oc会话}/prompt`，body **不带** `metadata.groupchat`（与人在 UI 打字产生的事件完全同构）→ `run3.flat.txt` 262ms 内出现 `you: 人类窗口插话测试`，随后 `oc` 回应；无 `连接异常|创建失败|启动失败`；`run3.summary.json` exitCode=0。

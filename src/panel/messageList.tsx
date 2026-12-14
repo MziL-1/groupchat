@@ -1,41 +1,30 @@
 import { Box, Text } from "ink";
+import { addressesHuman, roundLabel } from "../render/message.js";
 
 /** One line of the message flow: a group message or a system line. */
 export interface PanelRow {
   kind: "human" | "agent" | "system";
   from?: string;
   text: string;
+  /** Round this message belongs to — absent for local system lines. */
+  round?: number | null;
 }
 
 /** human=青, agent=绿, system=黄. */
 const COLORS = {
-  human: "cyan",
+  human:"cyan",
   agent: "green",
-  system: "yellow",
+  system:"yellow",
 } as const;
-
-/**
- * Does this text address the human member? Spec
- * (`docs/specs/2026-11-09-groupchat-design.md:23`): "agent 写 `@you` →
- * 面板高亮提醒". Matches `@<name>` at a word boundary only, so `@yours`
- * or `@you2` never light up. The human's name comes from the roster
- * (resolved by the caller), never hardcoded here.
- */
-export function addressesHuman(text: string, human: string): boolean {
-  const token = "@" + human;
-  let index = text.indexOf(token);
-  while (index !== -1) {
-    const after = text[index + token.length];
-    if (after === undefined || !/[A-Za-z0-9_]/.test(after)) return true;
-    index = text.indexOf(token, index + 1);
-  }
-  return false;
-}
 
 /**
  * Message flow. Rows addressing the human member (`@you …`) render with a
  * bold segment wrapping the whole line — a reminder that an agent is
  * talking to you — while keeping the existing kind palette untouched.
+ *
+ * Every row also prints its round (`w[R3]: …`), so a reply that belongs
+ * to an earlier round can be spotted next to thecurrent one instead of
+ * reading as if it were answering today's topic.
  */
 export function MessageList({
   rows,
@@ -47,12 +36,18 @@ export function MessageList({
   return (
     <Box flexDirection="column">
       {rows.map((row, index) => {
+                const label = roundLabel(row.round);
+        // Trailing badge — `oc: text [R3]`: the round reads like a
+        // timestamp andkeeps the sender line's `name: text` shape.
+        const badge = label === null ? "": ` [${label}]`;
         const line =
-          row.from === undefined ? row.text : `${row.from}: ${row.text}`;
+          row.from === undefined
+            ? `${row.text}${badge}`
+            : `${row.from}: ${row.text}${badge}`;
         const highlight = addressesHuman(row.text, human);
         return (
           <Text key={index} color={COLORS[row.kind]}>
-            {highlight ? <Text bold>{line}</Text> : line}
+            {highlight ?<Text bold>{line}</Text> : line}
           </Text>
         );
       })}
