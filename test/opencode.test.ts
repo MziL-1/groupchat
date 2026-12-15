@@ -1329,3 +1329,66 @@ describe("interrupt (cancel a long in-flight run)", () => {
     await bare.adapter.stop();
   });
 });
+
+describe("adapter round tagging (inbox.delivered)", () => {
+  const inboxResponse = (id: string): Response =>
+    new Response(JSON.stringify({ data: { id } }), { status: 200 });
+
+  it("stamps replies with the exact round of the queued item being consumed", async () => {
+    const { adapter, fake, replies } = setup([A], {
+      respond: (url) =>
+        url.includes("/prompt")
+          ? inboxResponse("inbox-3")
+          : new Response("{}", { status: 200 }),
+    });
+    await adapter.start();
+    await adapter.deliver(A, "信封", "queue", 3);
+
+    fake.push("session.inbox.delivered", {
+      sessionId: "s-a",
+      inboxID: "inbox-3",
+    });
+    fake.push("session.text.delta", {
+      sessionId: "s-a",
+      messageId: "m1",
+      text: "回复一",
+    });
+    fake.push("session.step.ended", { sessionId: "s-a", messageId: "m1" });
+    expect(replies[0]![1]).toBe("[R3] 回复一");
+
+    // The active round persists across steps of one execution.
+    fake.push("session.text.delta", {
+      sessionId: "s-a",
+      messageId: "m2",
+      text: "回复二",
+    });
+    fake.push("session.step.ended", { sessionId: "s-a", messageId: "m2" });
+    expect(replies[1]![1]).toBe("[R3] 回复二");
+
+    fake.push("session.execution.succeeded", { sessionId: "s-a" });
+    await adapter.stop();
+  });
+
+  it("does not duplicate an [Rn] echo the agent already wrote", async () => {
+    const { adapter, fake, replies } = setup([A], {
+      respond: (url) =>
+        url.includes("/prompt")
+          ? inboxResponse("inbox-2")
+          : new Response("{}", { status: 200 }),
+    });
+    await adapter.start();
+    await adapter.deliver(A, "信封", "queue", 2);
+    fake.push("session.inbox.delivered", {
+      sessionId: "s-a",
+      inboxID: "inbox-2",
+    });
+    fake.push("session.text.delta", {
+      sessionId: "s-a",
+      messageId: "m1",
+      text: "@b [R2] 我自己带了",
+    });
+    fake.push("session.step.ended", { sessionId: "s-a", messageId: "m1" });
+    expect(replies[0]![1]).toBe("@b [R2] 我自己带了");
+    await adapter.stop();
+  });
+});

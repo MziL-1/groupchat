@@ -234,6 +234,10 @@ export class OpenCodeAdapter implements GroupAdapter {
   private readonly pending = new Map<string, Map<string, string>>();
   /** Pending `question` forms keyed by session id, answerable from the group. */
   private readonly questionForms = new Map<string, PendingQuestion>();
+  /** Queued inbox id → the round its envelope carried (pre-delivery). */
+  private readonly inboxRound = new Map<string, number>();
+  /** The round a session is currently consuming (set on inbox.delivered). */
+  private readonly activeRound = new Map<string, number>();
   /** Live executions: sid → last SSE activity ms (drives the stuck watchdog). */
   private readonly lastActivity = new Map<string, number>();
   /** Sessions already warned as stuck in the current execution episode. */
@@ -386,6 +390,8 @@ export class OpenCodeAdapter implements GroupAdapter {
     }
     this.lastActivity.clear();
     this.stuckWarned.clear();
+    this.inboxRound.clear();
+    this.activeRound.clear();
   }
 
   /**
@@ -453,6 +459,7 @@ export class OpenCodeAdapter implements GroupAdapter {
     member: Member,
     envelope: string,
     mode: "queue" | "steer",
+    round?: number | null,
   ): Promise<void> {
     await this.prepare(member);
     const sid = member.sessionId!;
@@ -467,6 +474,19 @@ export class OpenCodeAdapter implements GroupAdapter {
     });
     if (!res.ok) {
       throw new Error(`OpenCode prompt 注入失败: HTTP ${res.status}`);
+    }
+    // Remember which round this queued item carries. `session.inbox.delivered`
+    // later names the exact item the agent starts consuming, which is a
+    // precise round signal — far better than guessing from arrival order.
+    if (round !== undefined && round !== null) {
+      const body: unknown = await res.json().catch(() => null);
+      const item = isRecord(body) && isRecord(body.data) ? body.data : body;
+      const inboxId = isRecord(item)
+        ? str(item.id) ?? str(item.inboxID)
+        : undefined;
+      if (inboxId !== undefined && inboxId !== "") {
+        this.inboxRound.set(inboxId, round);
+      }
     }
   }
 
@@ -683,12 +703,27 @@ export class OpenCodeAdapter implements GroupAdapter {
     ) {
       this.lastActivity.delete(sid);
       this.stuckWarned.delete(sid);
+      this.activeRound.delete(sid);
     } else if (this.lastActivity.has(sid)) {
       this.lastActivity.set(sid, Date.now());
       this.stuckWarned.delete(sid);
     }
 
     switch (type) {
+      case "session.inbox.delivered": {
+        // The service just started consuming one queued item: look up the
+        // round we tagged that item with and make it the session's active
+        // round, so its replies can echo the exact [Rn].
+        const inboxId = str(body.inboxID) ?? str(data.inboxID);
+        if (inboxId !== undefined) {
+          const round = this.inboxRound.get(inboxId);
+          if (round !== undefined) {
+            this.inboxRound.delete(inboxId);
+            this.activeRound.set(sid, round);
+          }
+        }
+        return;
+      }
       case "session.text.delta": {
         const messageId =
           str(body.assistantMessageID) ?? str(body.messageId) ??
@@ -796,7 +831,15 @@ export class OpenCodeAdapter implements GroupAdapter {
       rememberBounded(this.done, key.split("|")[0]!);
     }
     this.pending.delete(sid);
-    if (text.length > 0) this.cb?.(member.name, text);
+    // Exact round echo: the adapter knows which queued item the agent is
+    // consuming, so stamp the reply with it unless the agent already did.
+    // The hub strips this prefix and uses it for precise late detection.
+    const round = this.activeRound.get(sid);
+    const echoed =
+      round !== undefined && !/^(?:@\S+\s+)?\[R\d+\]/.test(text)
+        ? `[R${round}] ${text}`
+        : text;
+    if (echoed.length > 0) this.cb?.(member.name, echoed);
   }
 }
 

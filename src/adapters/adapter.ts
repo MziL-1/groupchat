@@ -17,6 +17,8 @@ export interface GroupAdapter {
     member: Member,
     envelope: string,
     mode: "queue" | "steer",
+    /** Round the envelope belongs to; adapters may echo it on the reply. */
+    round?: number | null,
   ): Promise<void>;
   onReply(cb: (memberName: string, text: string) => void): void;
   onHuman?(cb: (memberName: string, text: string) => void): void;

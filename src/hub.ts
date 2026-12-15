@@ -700,7 +700,7 @@ this.budget.openRound();
       // Advance synchronously so two deliveries in the same tick stay
       // incremental; the catch below rolls it back when delivery fails.
       this.delivered.set(name, history.length);
-      void adapter.deliver(member, envelope, mode).catch((error) => {
+      void adapter.deliver(member, envelope, mode, round).catch((error) => {
         // Roll the cursor back sothe messages this delivery never
         // carried are picked up by the next envelope instead of being
         // skipped forever. Advancing synchronously (ratherthan in a
