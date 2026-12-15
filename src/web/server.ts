@@ -7,6 +7,7 @@ import { readFile } from "node:fs/promises";
 import { extname, join, normalize,sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { basicAuthHeader } from "../adapters/opencode.js";
+import type { ServerEvent } from "./events.js";
 import { roomView } from "../config.js";
 import type{ GroupMessage } from "../history.js";
 import {
@@ -34,8 +35,11 @@ const MIME: Record<string, string> = {
   ".svg":"image/svg+xml",
 };
 
-/** How often the server drainshistory + notices into the SSE streams. */
+/** How often the server drains history + notices into the SSE streams. */
 const TICK_MS = 100;
+
+/** How long a fetched session title stays trusted before a refresh. */
+const TITLES_TTL_MS = 60_000;
 
 export interface WebServerOptions {
   env: PanelEnv;
@@ -165,20 +169,32 @@ export async function startWebServer(
    * This map is only ever merged into.
    */
   const titles = new Map<string, SessionInfo>();
+  /** When each title was last fetched — drives the TTL refresh. */
+  const titlesFetchedAt = new Map<string, number>();
   let titledAt = 0;
 
   /**
    * Resolve members' session ids to their window titles.
    *
-   * Runs on every room fetch, so itis throttled: once a title is known it
-   * is never re-fetched, and an id theservice no longer lists (or a dead
-   * service) retries at most every 10s. A failed lookup degrades to a card
-   * with no title — it never stalls the response or hammers upstream.
+   * Kept separate from `sessions.list`: that list's ORDER is what
+   * `/add 序号` resolves against (the order the human lastread it), so a
+   * background refresh done purely for display must never re-sort it.
+   *
+   * A title is a display name, so it is refreshed rather than cached
+   * forever: an entry older than TITLES_TTL_MS is re-fetched on the next
+   * room view (a renamed window would otherwise stay wrong for the life
+   * of the process). A failed lookup keeps the previous title — a stale
+   * name beats a blank card — and the 10s throttle keeps per-request
+   * refreshes from hammering upstream.
    */
   async function ensureTitles(ids: string[]): Promise<void> {
-    const missing = ids.filter((id) => !titles.has(id));
-if (missing.length === 0) return;
     const now = Date.now();
+    const stale = ids.filter(
+      (id) =>
+        !titles.has(id) ||
+        now - (titlesFetchedAt.get(id) ?? 0) > TITLES_TTL_MS,
+    );
+    if (stale.length === 0) return;
     if (now - titledAt < 10_000) return;
     titledAt = now;
     try {
@@ -186,16 +202,19 @@ if (missing.length === 0) return;
         roomView(asAppConfig(), env.runtimes[0]!.id),
         fetch,
       );
-      for (const session of list) titles.set(session.id, session);
+      for (const session of list) {
+        titles.set(session.id, session);
+        titlesFetchedAt.set(session.id, Date.now());
+      }
     } catch {
-      /* no title beats a stalled page */
+      /* no title beats a stalled page; theold one stays */
     }
   }
   const clients = new Set<ServerResponse>();
   const cursors = new Map<string, { messages: number; notices: number }>();
   let signature = "";
 
-  const broadcast = (payload: unknown): void => {
+  const broadcast = (payload: ServerEvent):void => {
     const line = `data: ${JSON.stringify(payload)}\n\n`;
     for (const res of clients) res.write(line);
   };

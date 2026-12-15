@@ -66,7 +66,10 @@
     没送到的消息会被下一封信封补上（此前先推进后投递，失败即永久跳过）；
   - 7 个新测试（`test/receipt.test.ts`）：回执内容/一次一轮/下一轮再报、人类发送者
     不回执、失败不推进游标、成功才推进、迟到回执含现轮、正常回复无回执。
-- ⬜ **SSE 事件全是 `any` + 手工取值**：缺少归一化的 discriminated union。
+- ✅ **SSE 事件类型化**（本轮）：新增 `src/web/events.ts` 的 `ServerEvent` 判别联合
+  （`rows` / `notice` / `rooms`），服务端 `broadcast(payload: ServerEvent)` 与浏览器
+  解析共用同一份定义——两端手写的副本（客户端那份还是 `type: string`）已删除，
+  以后新增事件不可能只改一边。
 - ⬜ **`OpenCodeAdapter` 职责过多（约 600 行）**：可拆出重连、去重、回复缓冲。
 - ✅ **非 loopback host 必须带 token**（本轮）：`--host 0.0.0.0` 且未设
   `GROUPCHAT_TOKEN` 时**拒绝启动**（fail closed，先于 bind）；`/api/*` 校验
@@ -74,7 +77,9 @@
   静态资源不设密（页面本身无秘密，拿不到 token 也动不了任何接口）；
   浏览器侧从 `?token=` 取一次存 sessionStorage，`request()` / EventSource /
   两处裸 `fetch` 全部带上。3 个新测试锁死。
-- ⬜ **`ensureTitles` 只增不刷**：会话改名后标题永远旧。
+- ✅ **`ensureTitles` 按 TTL 刷新**（本轮）：标题 60s 后视为过期，下次打开房间时重取
+  （改过名的窗口不再永久显示旧名）；拉取失败**保留旧值**（空白卡片更糟），
+  10s 全局节流防打爆上游。
 - ⬜ **源码注释偶发丢空格**：`docs.test.ts` 只校验 Markdown，源码注释缺轻量检查。
 - ⬜ **Playwright 真浏览器冒烟未做**：需要新增 devDependency，等 @you 点头。
 - ⬜ **跨房间共享/记忆**：规模未定，暂缓。
@@ -104,6 +109,6 @@
 
 ## 下一步优先级
 
-1. 可取消在途执行；迟到分区段呈现开关；适配器去重与 SSE 类型化；Adapter 拆分。
+1. 迟到分区段呈现开关；适配器事件层带实际轮次；Adapter 拆分。
 2. 源码注释检查与格式化；Playwright 冒烟（待 @you 授权）。
 3. 真实群复验消息乱序与迟到标记（掉队提醒已落地，待观察误报率）。

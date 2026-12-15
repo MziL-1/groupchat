@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { createRoot }from "react-dom/client";
 import type { RoomInfo } from "../rooms.js";
 import { request, reason, succeeded, authToken, type SubmitResult } from "./api.js";
+import type { ServerEvent } from "./events.js";
 import { Composer} from "./composer.js";
 import { AddMemberDialog, NewRoomDialog } from "./dialogs.js";
 import { MessageList, type Row } from "./messageList.js";
@@ -119,16 +120,10 @@ function App() {
         : `/api/events?token=${encodeURIComponent(token)}`,
     );
     source.onmessage = (event) => {
-      const payload = JSON.parse(event.data) as {
-        type: string;
-        roomId?: string;
-                rows?: Array<{ id: string; from: string; text: string; kind: "human" | "agent"; ts?: number; round?: number | null; late?: boolean }>;
-        notices?: Array<{ text: string }>;
-rooms?: RoomInfo[];
-      };
+      const payload = JSON.parse(event.data) as ServerEvent;
 
       if (payload.type === "rooms") {
-        if (payload.rooms) setRooms(payload.rooms);
+        setRooms(payload.rooms);
         // Roster may have changed (`/add`, `/new`, `/reload`) — refresh the
         // member cards. Rare enough thatan extra GET per event is free.
         const id = activeRef.current;
@@ -141,7 +136,7 @@ rooms?: RoomInfo[];
       }
       if (payload.roomId !== activeRef.current) return;
 
-      if (payload.type === "rows"&& payload.rows) {
+      if (payload.type === "rows") {
         const fresh = payload.rows;
         const seen = new Set(rowsRef.current.map((row) => row.id));
         const added = fresh.filter((m) => !seen.has(m.id));
@@ -156,10 +151,10 @@ rooms?: RoomInfo[];
         return;
       }
 
-      if (payload.type === "notice" && payload.notices) {
+      if (payload.type === "notice") {
         setRows((prev) => [
           ...prev,
-          ...payload.notices!.map((n) => ({
+          ...payload.notices.map((n) => ({
             kind: "system"as const,
             text: n.text,
             ts: Date.now(),
