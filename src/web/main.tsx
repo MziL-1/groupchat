@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { createRoot }from "react-dom/client";
 import type { RoomInfo } from "../rooms.js";
-import { request, reason, succeeded, type SubmitResult } from "./api.js";
+import { request, reason, succeeded, authToken, type SubmitResult } from "./api.js";
 import { Composer} from "./composer.js";
 import { AddMemberDialog, NewRoomDialog } from "./dialogs.js";
 import { MessageList, type Row } from "./messageList.js";
@@ -110,7 +110,14 @@ function App() {
 
   // One event stream for the process; EventSource reconnects on its own.
   useEffect(() => {
-    const source = new EventSource("/api/events");
+    // Wide binds guard/api with a token; an EventSource cannot set
+    // headers, so it rides in the query string (read once from ?token=).
+    const token = authToken();
+    const source = new EventSource(
+      token === null
+        ? "/api/events"
+        : `/api/events?token=${encodeURIComponent(token)}`,
+    );
     source.onmessage = (event) => {
       const payload = JSON.parse(event.data) as {
         type: string;

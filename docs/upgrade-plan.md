@@ -53,7 +53,12 @@
   `hub.notice`，未作为系统行回告发送者。
 - ⬜ **SSE 事件全是 `any` + 手工取值**：缺少归一化的 discriminated union。
 - ⬜ **`OpenCodeAdapter` 职责过多（约 600 行）**：可拆出重连、去重、回复缓冲。
-- ⬜ **非 loopback host 无鉴权**：一旦绑定 `0.0.0.0` 会把会话暴露给局域网。
+- ✅ **非 loopback host 必须带 token**（本轮）：`--host 0.0.0.0` 且未设
+  `GROUPCHAT_TOKEN` 时**拒绝启动**（fail closed，先于 bind）；`/api/*` 校验
+  `authorization: Bearer …` 或 `?token=`（SSE 流用查询串，`EventSource` 不能设头），
+  静态资源不设密（页面本身无秘密，拿不到 token 也动不了任何接口）；
+  浏览器侧从 `?token=` 取一次存 sessionStorage，`request()` / EventSource /
+  两处裸 `fetch` 全部带上。3 个新测试锁死。
 - ⬜ **`ensureTitles` 只增不刷**：会话改名后标题永远旧。
 - ⬜ **源码注释偶发丢空格**：`docs.test.ts` 只校验 Markdown，源码注释缺轻量检查。
 - ⬜ **Playwright 真浏览器冒烟未做**：需要新增 devDependency，等 @you 点头。
@@ -85,5 +90,5 @@
 ## 下一步优先级
 
 1. 超时 / 卡死告警；D3 失败回执；适配器去重 Set 淘汰。
-2. 源码注释检查与格式化；非 loopback 鉴权；Playwright 冒烟（待 @you 授权）。
+2. 源码注释检查与格式化；Playwright 冒烟（待 @you 授权）。
 3. 真实群复验消息乱序与迟到标记；谁掉队汇总提醒。

@@ -42,6 +42,15 @@ export interface WebServerOptions {
   port: number;
   /** Defaults to loopback. Anything wider exposes your agents to the LAN. */
   host?: string;
+  /**
+   * Bearer token every `/api` call must carry: header
+   * `authorization: Bearer …`, or `?token=` for the SSE stream (an
+   * `EventSource` cannot set headers). Requiredwhen `host` is not
+   * loopback — without it, anyone on the network can speak as the group
+   * and read every session's transcript. An empty string counts as
+   * "no token".
+   */
+  token?: string;
 }
 
 export interface WebServer {
@@ -125,10 +134,25 @@ function isRecord(value: unknown): value is Record<string, unknown>{
  * over REST anyway — broadcasting it again would duplicate every row (the
  * client alsode-dupes by message id, so the two paths cannot double-draw).
  */
-export function startWebServer(
+export async function startWebServer(
   opts: WebServerOptions,
 ): Promise<WebServer>{
-  const { env, port, host = "127.0.0.1" } = opts;
+  const { env, port, host = "127.0.0.1", token } = opts;
+  /**
+   * Fail closed BEFORE binding:a wide host without a token would hand
+   * the network the group's controls (send messages, read every
+   * transcript). Loopback needs nothing — only the machine running the
+   * process can reach it. `async` so the refusal arrives as a rejected
+   * promise, the same shape as every other startup failure.
+   */
+  const secret = token !== undefined && token !== "" ? token : undefined;
+  const loopback =
+    host === "127.0.0.1" || host ==="localhost" || host === "::1";
+  if (!loopback && secret === undefined) {
+    throw new Error(
+      `拒绝以 host=${host} 启动：非 loopback 需要 token（设置 GROUPCHAT_TOKEN），或改回 127.0.0.1`,
+    );
+  }
 
   /** Shared by every request: `/add 序号` and `/new 序号` index this. */
   const sessions: SessionCache = { list: [] };
@@ -260,6 +284,22 @@ if (missing.length === 0) return;
   ): Promise<void> {
     const url = new URL(req.url ?? "/", `http://${host}`);
     const path = url.pathname;
+
+    // Every /api route is behind the token when one is configured; the
+    // SSE stream takes it as `?token=` because EventSource cannot set
+    // headers. Static assets stay open — they carry no secrets, and a
+    // LAN visitor without the token can still do nothing with them.
+    if (secret !== undefined &&path.startsWith("/api/")) {
+      const bearer = req.headers.authorization;
+      const given =
+        bearer !== undefined && bearer.startsWith("Bearer ")
+          ? bearer.slice("Bearer ".length)
+          : url.searchParams.get("token");
+      if (given !== secret) {
+        sendJson(res, 401, { error: "unauthorized" });
+        return;
+      }
+    }
 
     if (req.method === "GET" && path === "/api/events") {
       res.writeHead(200, {

@@ -132,7 +132,10 @@ const env: PanelEnv = {
 /**
  * `--web` starts the browser front end next to the panel; `--no-tui`
  * starts it alone (background job, no terminal attached); `--port`
- * overrides the default 7311.
+ * overrides thedefault 7311; `--host` widens the bind (default
+ * `127.0.0.1`) and then REQUIRES `GROUPCHAT_TOKEN`, or the server
+ * refuses to start — a wide bind without one would hand the network
+ * the group's controls.
  */
 const args = process.argv.slice(2);
 const has = (flag: string): boolean => args.includes(flag);
@@ -151,6 +154,8 @@ if (wantWeb) {
     webServer = await startWebServer({
       env,
       port: Number(option("--port", "7311")),
+      host: option("--host", "127.0.0.1"),
+      token: process.env.GROUPCHAT_TOKEN,
     });
     webStarted = true;
     // stderr: ink takes over stdout as soon as the panel renders.

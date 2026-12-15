@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { authHeaders } from "./api.js";
 
 interface ModelEntry {
   providerID: string;
@@ -27,7 +28,7 @@ export function ModelSelect({
     let dead = false;
     (async () => {
       try {
-        const res = await fetch("/api/models");
+        const res = await fetch("/api/models", { headers: authHeaders() });
                 if(!res.ok) throw new Error(`HTTP ${res.status}`);
         const data = (await res.json()) as ModelEntry[];
         if (!dead) setModels(Array.isArray(data) ? data : []);

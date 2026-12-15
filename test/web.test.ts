@@ -301,3 +301,34 @@ const rows = events.find((e) => e.type === "rows");
     expect(broadcasts.at(-1)?.rooms).toHaveLength(2);
   });
 });
+
+describe("token auth (wide binds)", () => {
+  it("refuses to start on a non-loopback host without a token", async () => {
+    await expect(
+startWebServer({ env, port: 0, host: "0.0.0.0" }),
+).rejects.toThrow(/token/);
+  });
+
+  it("guards /api by header or query token; static assets stay open", async () => {
+const guarded = await startWebServer({ env, port: 0, token: "s3cret" });
+    const wide= guarded.url;
+    try {
+      expect((await fetch(`${wide}/api/state`)).status).toBe(401);
+      expect((await fetch(`${wide}/api/state?token=wrong`)).status).toBe(401);
+      const byHeader = await fetch(`${wide}/api/state`, {
+        headers: { authorization: "Bearer s3cret" },
+      });
+      expect(byHeader.status).toBe(200);
+      expect((await fetch(`${wide}/api/state?token=s3cret`)).status).toBe(200);
+      // The page carries no secrets: a LAN visitor without the token
+      // can load it and still do nothing with it.
+      expect((await fetch(`${wide}/`)).status).toBe(200);
+    } finally {
+      await guarded.close();
+    }
+});
+
+  it("loopback without a token needs no check atall", async () => {
+    expect((await fetch(`${base}/api/state`)).status).toBe(200);
+  });
+});

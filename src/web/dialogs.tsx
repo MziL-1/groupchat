@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { authHeaders } from"./api.js";
 
 /** One rowof `GET /api/sessions` — an OpenCode window. */
 export interface SessionEntry {
@@ -29,7 +30,7 @@ export function useSessions(): {
     let dead = false;
     (async () =>{
       try {
-        const res = await fetch("/api/sessions");
+        const res = await fetch("/api/sessions", { headers: authHeaders() });
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
         const data = (await res.json()) as SessionEntry[];
         if (!dead) setList(Array.isArray(data) ? data : []);
