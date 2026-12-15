@@ -80,6 +80,15 @@ export class Hub {
    */
   private readonly receipted = new Set<string>();
   /**
+   * Members named with `@` in a round that has not heard back from them
+   * yet — `name → round`. Broadcasts deliberately do NOT enter this map:
+   * staying quiet after a broadcast is a normal answer, staying quiet
+   * after being named is what leaves the group waiting. Fed by
+   * `humanSay`/`agentReply`, cleared the moment the member speaks, and
+   * reported once per round open by `reportLagging`.
+   */
+  private readonly awaiting = new Map<string, number>();
+  /**
    * Active `/task` mode: agents relay to their peers on every reply until a
    * hard step cap, with a progress notice every `reportEvery` steps.
    */
@@ -187,11 +196,16 @@ this.budget.openRound();
     );
     // Unaddressed window speech goes back nowhere (see the doc above).
     const targets = addressed || source === undefined ? to : [];
+    // 谁掉队：被点名的人进入等待表；广播不进入（沉默是正常回答）。
+    if (addressed) {
+      for (const name of to) this.awaiting.set(name, this.roundNo);
+    }
     this.append(from, to, text, "human", this.roundNo);
     // Human speech preempts at the next step boundary: a late reply to an
     // already-advanced conversation is worse than dropping the old task.
     // `/queue @x …` opts into mode=queue for a task that must finish intact.
     this.deliver(from, targets, mode);
+    this.reportLagging();
   }
 
   /**
@@ -229,6 +243,10 @@ this.budget.openRound();
       this.task !== null &&
       !late &&
       (body.includes("任务完成") || body.includes("任务已完成"));
+    // 谁掉队：显式点名进入等待表（任务模式的顺次转发不算"被点名"）。
+    if (round !== null && targets.length > 0) {
+      for (const name of targets) this.awaiting.set(name, round);
+    }
     // Task mode: no explicit @ means "relay to the team" instead of
     // history-only; an explicit @ keeps normal addressing.
     if (this.task !== null && !late && !completed && targets.length === 0) {
@@ -237,6 +255,7 @@ this.budget.openRound();
         .map((m) => m.name);
     }
     this.append(memberName, targets, body, "agent", replyRound, late);
+    this.awaiting.delete(memberName); //它开口了，不再是"还在等"
     if (round !== null) {
       this.lastReplyRound.set(memberName, round);
     } else if (replyRound !== null) {
@@ -546,6 +565,39 @@ this.budget.openRound();
     if (!member || !adapter || member.type === "human") return;
     this.receipted.add(to);
     void adapter.deliver(member, text, "steer").catch(() => {});
+  }
+
+  /**
+   * Push one "still waiting on …" notice per round open (D-C).
+   *
+   * Only members that were EXPLICITLY named and have not spoken since
+   * appear: after a broadcast, silence is the expected answer, so it
+   * must not read as someone lagging behind. The lag counts rounds
+   * opened since the ping, so a merely slow member shows up once with
+   * `1`, and a genuinely stuck one keeps appearing with a growing number
+   * every round until it speaks or leaves the roster. Pushing it here
+   * (rather than on a timer) means the reminder rides the same moment
+   * the human advanced the conversation — exactly when "we moved on
+   * without X" becomes observable.
+   */
+  private reportLagging(): void {
+    const waiting = [...this.awaiting.entries()]
+      .map(([name, since]) => ({ name, since, lag: this.roundNo - since }))
+      .filter((entry) => entry.lag >= 1)
+      .filter((entry) =>
+        this.cfg_.members.some(
+          (m) => m.name === entry.name && m.type !== "human",
+        ),
+      );
+    if (waiting.length === 0) return;
+    this.notice.push({
+      level: "warn",
+      text:
+        "⏳ 还在等：" +
+        waiting
+          .map((e) => `${e.name}（第 ${e.since} 轮被点名，已 ${e.lag} 轮未回）`)
+          .join("、"),
+    });
   }
 
   /** Absolute index just past the last notice — store this as a cursor. */
