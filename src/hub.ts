@@ -393,6 +393,28 @@ this.budget.openRound();
   }
 
   /**
+   * Stop a member's in-flight execution from the group (long tool / runaway
+   * run). Returns false with a warn notice when the member has no adapter,
+   * no interrupt capability, or the service reports nothing was running.
+   */
+  async interrupt(memberName: string): Promise<boolean> {
+    const member = this.cfg_.members.find((m) => m.name === memberName);
+    const adapter = this.adapters[memberName];
+    if (!member || !adapter?.interrupt) {
+      this.warn(`${memberName} 不支持中断执行`);
+      return false;
+    }
+    try {
+      const ok = await adapter.interrupt(member);
+      if (!ok) this.warn(`${memberName} 当前没有正在执行的任务`);
+      return ok;
+    } catch (error) {
+      this.warn(`中断 ${memberName} 失败: ${errorMessage(error)}`);
+      return false;
+    }
+  }
+
+  /**
    * Swap the config — four cross-cutting behaviors beyond add/remove:
    *  1. **Session continuity**: `sessionId`s are carried over by name for
    *     retained members of the same type (`loadConfig` yields fresh

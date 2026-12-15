@@ -793,3 +793,43 @@ describe("Hub task mode (/task, M2)", () => {
     expect(fakes.get("a")!.deliveries).toHaveLength(0);
   });
 });
+
+describe("Hub.interrupt", () => {
+  class InterruptingAdapter extends FakeAdapter {
+    readonly calls: string[] = [];
+    ok = true;
+
+    async interrupt(member: Member): Promise<boolean> {
+      this.calls.push(member.name);
+      return this.ok;
+    }
+  }
+
+  function setup() {
+    const history = new History(join(dir, "history.jsonl"));
+    const target = new InterruptingAdapter("a");
+    const hub = new Hub(
+      cfg([A, B, YOU]),
+      { a: target, b: new FakeAdapter("b") },
+      history,
+      new RoundBudget(5),
+    );
+    return { hub, target };
+  }
+
+  it("routes the interrupt to the member's adapter", async () => {
+    const { hub, target } = setup();
+    expect(await hub.interrupt("a")).toBe(true);
+    expect(target.calls).toEqual(["a"]);
+  });
+
+  it("warns when nothing was running or the adapter lacks the capability", async () => {
+    const { hub, target } = setup();
+    target.ok = false;
+    expect(await hub.interrupt("a")).toBe(false);
+    expect(hub.notice.some((n) => n.text.includes("没有正在执行"))).toBe(true);
+
+    expect(await hub.interrupt("b")).toBe(false);
+    expect(hub.notice.some((n) => n.text.includes("不支持中断"))).toBe(true);
+  });
+});

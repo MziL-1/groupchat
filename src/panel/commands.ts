@@ -94,6 +94,7 @@ function renderHelp(ctx: CommandContext): string {
     "/answer @x 答案 在群里回答该成员刚提的问题（不用切 OpenCode 窗口）",
     "/memory [add 文本|search 词|list] 房间共享知识库：沉淀跨轮结论，agent 也能直接读该文件",
     "/task 目标 任务模式：agent 自主接力，硬上限 + 定期汇报；/task stop 结束",
+    "/interrupt @x 中断该成员正在跑的执行（长工具/跑飞时用）",
   ];
 
   const rules = [
@@ -424,6 +425,15 @@ export function handleCommand(
       ctx.hub.startTask(arg);
       const st = ctx.hub.taskState();
       return `已启动任务：${arg}（硬上限 ${st?.maxSteps ?? 0} 步，每 ${st?.reportEvery ?? 0} 步汇报）`;
+    }
+    case "/interrupt": {
+      const match = /^@(\S+)$/.exec(arg);
+      if (!match) return "用法：/interrupt @x";
+      return ctx.hub.interrupt(match[1]!).then(
+        (ok) => (ok ? `已中断 ${match[1]} 的执行` : `未能中断：${match[1]} 当前没有正在执行的任务`),
+        (error) =>
+          `中断失败：${error instanceof Error ? error.message : String(error)}`,
+      );
     }
     case "/answer": {
       const match = /^@(\S+)\s+([\s\S]+)$/.exec(arg);

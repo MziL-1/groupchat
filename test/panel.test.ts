@@ -278,6 +278,14 @@ expect(hub.cfg.members).toHaveLength(3);
     expect(handleCommand("/task", ctx())).toContain("用法：/task");
   });
 
+  it("forwards /interrupt to hub.interrupt", async () => {
+    const spy = vi.spyOn(hub, "interrupt").mockResolvedValue(true);
+    const out = await handleCommand("/interrupt @codex", ctx());
+    expect(spy).toHaveBeenCalledWith("codex");
+    expect(out).toContain("已中断");
+    spy.mockRestore();
+  });
+
   it("hints at /help for an unknown command", () => {
     expect(handleCommand("/bogus", ctx())).toContain("/help");
   });
