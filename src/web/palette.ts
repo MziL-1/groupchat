@@ -18,8 +18,8 @@ export interface MemberColor {
 const PALETTE: readonly MemberColor[] = [
   { fg: "#1d4ed8", bg: "#dbeafe" },
   { fg: "#6d28d9", bg: "#ede9fe" },
-  { fg:"#a21caf", bg: "#fce7f3" },
-  { fg:"#be123c", bg: "#ffe4e6" },
+  { fg: "#a21caf", bg: "#fce7f3" },
+  { fg: "#be123c", bg: "#ffe4e6" },
   {fg: "#c2410c", bg: "#ffedd5"},
   { fg: "#a16207", bg: "#fef3c7"},
   { fg: "#15803d", bg: "#dcfce7" },

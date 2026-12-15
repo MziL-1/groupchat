@@ -157,7 +157,7 @@ export function parseInline(text: string): Inline[] {
         out.push({
           type: "link",
           href: url,
-          children: [{ type: "text", value:url }],
+          children: [{ type: "text", value: url }],
         });
         i += url.length;
         continue;
@@ -281,7 +281,7 @@ export function parseBlocks(src: string): Block[] {
         rows.push(cells.slice(0, head.length));
         i++;
       }
-      blocks.push({ type:"table", head, align, rows });
+      blocks.push({ type: "table", head, align, rows });
       continue;
     }
 
@@ -365,7 +365,7 @@ function renderInline(nodes: Inline[], key: string): ReactNode {
         );
       case "strong":
         return <strong key={k}>{renderInline(node.children, k)}</strong>;
-      case"em":
+      case "em":
         return <em key={k}>{renderInline(node.children, k)}</em>;
       case "del":
         return<del key={k}>{renderInline(node.children, k)}</del>;
@@ -432,7 +432,7 @@ function renderBlock(block: Block, key: string): ReactNode {
         <ul key={key} className="md-list">{items}</ul>
       );
     }
-    case"quote":
+    case "quote":
       return (
         <blockquote key={key} className="md-quote">
           {block.blocks.map((child, index) =>

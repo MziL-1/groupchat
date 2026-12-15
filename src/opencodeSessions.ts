@@ -84,7 +84,7 @@ export async function listOpenCodeSessions(
  * windows in use sort to the top). Indexes address the FULL cached list,
  * so an `/add 序号` beyond the displayed window still resolves correctly.
  */
-export function renderSessionList(list: SessionInfo[], limit = 20):string {
+export function renderSessionList(list: SessionInfo[], limit = 20): string {
   const shown = list.slice(0, limit);
   const lines = shown.map((session, index) => {
         const title = session.title === "" ? "（未命名）": session.title;

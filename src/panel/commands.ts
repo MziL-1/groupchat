@@ -108,7 +108,7 @@ function renderHelp(ctx: CommandContext): string {
     if (member.type === "human") return `${member.name} (human) · —`;
     const model = ctx.hub.modelOf(member.name);
     const modelText = model ? `${model.providerID}/${model.modelID}` : "默认";
-    const sessionText = member.sessionId ?"已建立" : "未建立";
+    const sessionText = member.sessionId ? "已建立" : "未建立";
     return `${member.name} (${member.type}) · 模型 ${modelText} · 会话${sessionText}`;
   });
 
@@ -140,7 +140,7 @@ function basename(directory: string): string {
  * falls back to `w`). Collisions get a `-2`, `-3` suffix rather than
  * being rejected, so `/add` never fails on naming alone.
  */
-function autoName(session: SessionInfo, taken:readonly string[]): string {
+function autoName(session: SessionInfo, taken: readonly string[]): string {
   const source =
     session.title !== "" ? session.title : basename(session.directory);
   const slug = source
@@ -168,7 +168,7 @@ function resolveSession(
     return known ?? { id: ref, title: "", directory: "", viewed: 0 };
   }
   const list = ctx.sessions?.list ?? [];
-  if (list.length === 0){
+  if (list.length === 0) {
     return "先执行 /sessions 列出会话，再 /add 序号 名字";
   }
   const index = Number(ref);
@@ -231,7 +231,7 @@ function addSession(arg: string, ctx: CommandContext): string {
  */
 function newRoom(arg: string, ctx: CommandContext): CommandResult {
   const tokens = arg === "" ? [] : arg.split(/\s+/);
-  if (tokens.length === 0) return"用法：/new 群聊名 [序号…]";
+  if (tokens.length === 0) return "用法：/new 群聊名 [序号…]";
 
   const name = tokens[0]!;
   const refs = tokens.slice(1);
@@ -305,7 +305,7 @@ export function handleCommand(
 
         const space = trimmed.indexOf(" ");
   const cmd = space === -1 ? trimmed : trimmed.slice(0, space);
-  const arg = space === -1 ?"" : trimmed.slice(space + 1).trim();
+  const arg = space === -1 ? "" : trimmed.slice(space + 1).trim();
 
   switch (cmd) {
     case "/help":

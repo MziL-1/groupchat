@@ -14,7 +14,7 @@ import type { Member, SharedConfig } from "./types.js";
 export interface AdapterFactoryHooks {
   /** Service + CLI settings, shared by every room. */
   config(): SharedConfig;
-  notice(text:string): void;
+  notice(text: string): void;
   fetchFn?: typeof fetch;
   sse?: SseFactory;
 }

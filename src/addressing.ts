@@ -161,7 +161,7 @@ export function buildEnvelope(
     ...(memory === null
       ? []
       : ["房间共享记忆（/memory add 文本 可沉淀）：", memory, ""]),
-    recent.length === 0 ? "最近消息:（自上次投递后无新增）" :"最近消息:",
+    recent.length === 0 ? "最近消息:（自上次投递后无新增）" : "最近消息:",
     ...recent.map((m) => `${m.from}: ${m.text}`),
     ...(late.length === 0
       ? []

@@ -14,19 +14,19 @@ describe("parseInline", () => {
 
   it("parses bold, italic, strike and code", () => {
     expect(parseInline("**粗** *斜* ~~删~~ `码`")).toEqual([
-      { type: "strong", children: [{ type:"text", value:"粗" }] },
+      { type: "strong", children: [{ type: "text", value: "粗" }] },
 { type: "text", value: " " },
       { type: "em", children: [{ type: "text", value: "斜" }] },
-      { type: "text", value:" " },
+      { type: "text", value: " " },
       { type: "del", children: [{ type: "text", value: "删" }] },
-      { type:"text", value: " " },
-      { type:"code", value: "码" },
+      { type: "text", value: " " },
+      { type: "code", value: "码" },
     ]);
   });
 
   it("keeps unmatched markers literal instead of eating the line", () => {
     expect(parseInline("2 * 3 * 4")).toEqual([
-      { type:"text", value: "2 * 3 * 4" },
+      { type: "text", value: "2 * 3 * 4" },
     ]);
     expect(parseInline("**半截")).toEqual([{ type: "text", value: "**半截" }]);
   });
@@ -44,7 +44,7 @@ describe("parseInline", () => {
         href: "https://a.dev",
         children: [{ type: "text", value: "官网" }],
       },
-      { type:"text", value: " 见 " },
+      { type: "text", value: " 见 " },
       {
         type: "link",
         href: "https://b.dev/x",
@@ -59,7 +59,7 @@ describe("parseInline", () => {
       {
         type: "link",
         href: "https://a.dev",
-        children: [{ type:"text", value: "https://a.dev" }],
+        children: [{ type: "text", value: "https://a.dev" }],
       },
       // The strippedperiod survives as its own text run.
       { type: "text", value: "."},
@@ -89,7 +89,7 @@ describe("parseBlocks", () => {
         type: "paragraph",
         children: [{ type: "text", value: "第一行\n第二行" }],
       },
-      { type:"paragraph", children: [{ type: "text", value:"第三行" }] },
+      { type: "paragraph", children: [{ type: "text", value: "第三行" }] },
     ]);
   });
 
@@ -106,7 +106,7 @@ describe("parseBlocks", () => {
   it("captures fenced code verbatim, language included", () => {
     const blocks = parseBlocks("```ts\nconst a = **1**;\n```");
     expect(blocks).toEqual([
-      { type:"code", lang: "ts", value: "const a = **1**;" },
+      { type: "code", lang: "ts", value: "const a = **1**;" },
     ]);
   });
 
@@ -170,13 +170,13 @@ describe("parseBlocks", () => {
     const blocks = parseBlocks("> 引用 **粗**");
     expect(blocks).toEqual([
       {
-        type:"quote",
+        type: "quote",
         blocks: [
           {
             type: "paragraph",
             children: [
               { type: "text", value: "引用 " },
-              { type: "strong", children: [{ type:"text", value: "粗" }] },
+              { type: "strong", children: [{ type: "text", value: "粗" }] },
             ],
           },
         ],

@@ -34,7 +34,7 @@ function defaultAppConfig(): AppConfig {
         members: [{ name: "you", type: "human" }],
       },
     ],
-    opencode:{ baseUrl: "http://127.0.0.1:4096" },
+    opencode: { baseUrl: "http://127.0.0.1:4096" },
     commands: { codex: "codex", dsh: "dsh", dshArgs: [] },
   };
 }
@@ -86,7 +86,7 @@ function createRuntime(room: RoomConfig): RoomRuntime {
   const hooks = hooksFor(holder);
 
   /** Initial roster adapters; the same factory feeds `Hub.reload`. */
-  const adapters:Record<string, GroupAdapter> = {};
+  const adapters: Record<string, GroupAdapter> = {};
   for (const member of room.members) {
     const adapter = adapterFor(member, hooks);
     if (adapter) adapters[member.name] = adapter;

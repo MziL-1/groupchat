@@ -10,7 +10,7 @@ import { build } from "esbuild";
 await build({
   entryPoints: ["src/web/main.tsx"],
   bundle: true,
-  outfile:"public/app.js",
+  outfile: "public/app.js",
   jsx: "automatic",
   format: "iife",
   target: "es2020",

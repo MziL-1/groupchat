@@ -187,7 +187,7 @@ describe("OpenCodeAdapter", () => {
     fake.push("session.step.ended", {
       sessionId: "s-a",
       assistantMessageID: "m1",
-      finish:"tool-calls",
+      finish: "tool-calls",
     });
     expect(replies).toEqual([["a", "阶段一产出"]]);
 
@@ -336,9 +336,9 @@ sessionId: "s-a",
     expect(replies).toHaveLength(0);
 
     fake.push("session.step.ended", {
-      sessionId:"s-a",
+      sessionId: "s-a",
       assistantMessageID: "m1",
-      finish:"tool-calls",
+      finish: "tool-calls",
     });
     expect(replies).toEqual([["a", "读文件中"]]);
   });

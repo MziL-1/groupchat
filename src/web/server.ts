@@ -31,8 +31,8 @@ const MIME: Record<string, string> = {
   ".html": "text/html; charset=utf-8",
   ".js": "text/javascript; charset=utf-8",
   ".css": "text/css; charset=utf-8",
-  ".json":"application/json; charset=utf-8",
-  ".svg":"image/svg+xml",
+  ".json": "application/json; charset=utf-8",
+  ".svg": "image/svg+xml",
 };
 
 /** How often the server drains history + notices into the SSE streams. */
@@ -214,7 +214,7 @@ export async function startWebServer(
   const cursors = new Map<string, { messages: number; notices: number }>();
   let signature = "";
 
-  const broadcast = (payload: ServerEvent):void => {
+  const broadcast = (payload: ServerEvent): void => {
     const line = `data: ${JSON.stringify(payload)}\n\n`;
     for (const res of clients) res.write(line);
   };
@@ -450,7 +450,7 @@ export async function startWebServer(
     };
   }
 
-  async function serveStatic(path: string, res: ServerResponse):Promise<void> {
+  async function serveStatic(path: string, res: ServerResponse): Promise<void> {
     const rel = path === "/"? "index.html" : decodeURIComponent(path.slice(1));
     const resolved = normalize(join(PUBLIC_DIR, rel));
     // Path traversal guard: `normalize` collapses `..`, so anything that

@@ -24,7 +24,7 @@ import {
   type RoomConfig,
 } from "../src/types";
 
-const YOU: Member = { name: "you", type:"human" };
+const YOU: Member = { name: "you", type: "human" };
 
 let dir: string;
 let configPath: string;
@@ -134,8 +134,8 @@ describe("跨群聊会话互斥", () => {
     const path = writeConfig({
       rooms: [
         room("a", "美术", [
-{ name: "x", type: "opencode", sessionId:"s1" },
-          { name: "y", type:"opencode", sessionId: "s1" },
+{ name: "x", type: "opencode", sessionId: "s1" },
+          { name: "y", type: "opencode", sessionId: "s1" },
         ]),
       ],
     });
@@ -155,7 +155,7 @@ describe("跨群聊会话互斥", () => {
     expect(() =>
       createRoom(configPath, {
         name: "代码",
-        members: [{ name:"oc", type: "opencode", sessionId: "s1" }],
+        members: [{ name: "oc", type: "opencode", sessionId: "s1" }],
       }),
     ).toThrow("该会话已在群聊「美术」：oc");
     // 拒绝后文件里仍然只有一个群聊
@@ -169,7 +169,7 @@ describe("createRoom", () => {
 
     const app = createRoom(configPath, {
       name: "美术",
-      members: [{ name: "oc", type: "opencode", sessionId:"s1" }],
+      members: [{ name: "oc", type: "opencode", sessionId: "s1" }],
     });
 
     expect(app.rooms).toHaveLength(2);
@@ -204,7 +204,7 @@ describe("createRoom", () => {
   });
 
   it("不带成员也能建群（空群聊）", () => {
-    const app = createRoom(writeConfig(flatConfig()), { name:"新群" });
+    const app = createRoom(writeConfig(flatConfig()), { name: "新群" });
 
     const created = app.rooms.find((r) => r.name === "新群");
     expect(created!.members).toEqual([]);
@@ -237,7 +237,7 @@ describe("群聊之间的上下文隔离", () => {
     b.append({
       id: "2",
       ts: 2,
-      from:"you",
+      from: "you",
       to: ["oc"],
       text: "代码群的机密内容",
       kind: "human",
@@ -450,7 +450,7 @@ const created = loadConfig(configPath).rooms.find((r) => r.name === "美术");
     expect(created!.members[0]).toEqual({
       // 中文标题 slug 不出字符 → autoName 回退到 w（@寻址只认 ASCII）
       name: "w",
-      type:"opencode",
+      type: "opencode",
       sessionId: "ses_b",
     });
   });
@@ -537,7 +537,7 @@ describe("reconcile", () => {
   const cfg = (rooms: RoomConfig[]): AppConfig => ({
     rooms,
     opencode: { baseUrl: "http://127.0.0.1:4096" },
-    commands: { codex:"codex", dsh: "dsh", dshArgs: [] },
+    commands: { codex: "codex", dsh: "dsh", dshArgs: [] },
 });
 
   it("新增的群聊被创建，已有的原地重载", () => {

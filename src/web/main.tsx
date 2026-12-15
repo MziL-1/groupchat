@@ -241,7 +241,7 @@ function App() {
           },
         );
         if (result.echo !== null) {
-          setRows((prev) => [...prev, { kind:"system", text: result.echo! }]);
+          setRows((prev) => [...prev, { kind: "system", text: result.echo! }]);
         }
         // `/switch` and `/new` move the server-side view; follow it.
         if(result.roomId !== roomId) setActiveId(result.roomId);

@@ -17,7 +17,7 @@ maxTurns: 10,
   contextHistoryCount: 10,
   members: [A, B, YOU],
   opencode: { baseUrl: "http://127.0.0.1:4096" },
-  commands: { codex: "codex", dsh:"dsh", dshArgs: [] },
+  commands: { codex: "codex", dsh: "dsh", dshArgs: [] },
 };
 
 /** Records deliveries; `reply()` feeds the hub like an adapter would. */

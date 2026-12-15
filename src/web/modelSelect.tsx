@@ -20,7 +20,7 @@ export function ModelSelect({
   onChange,
 }: {
   value: { providerID: string; modelID: string } | null;
-  onChange:(ref: string) => void;
+  onChange: (ref: string) => void;
 }) {
   const [models, setModels] = useState<ModelEntry[] | null>(null);
 

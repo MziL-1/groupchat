@@ -86,7 +86,7 @@ const query = dismissed ? null : findMentionQuery(value, caret);
                 className={
                   index === active
                     ? "mention__item mention__item--on"
-                    :"mention__item"
+                    : "mention__item"
                 }
                 // Keep the textarea focused so its onKeyDown still drives
                 // the list while the mouse hovers.

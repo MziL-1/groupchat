@@ -6,7 +6,7 @@ export interface SessionEntry {
   id: string;
   title: string;
   directory: string;
-  viewed:number;
+  viewed: number;
 }
 
 /**

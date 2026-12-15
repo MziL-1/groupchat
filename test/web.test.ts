@@ -176,7 +176,7 @@ const body = (await (await fetch(base + "/api/state")).json()) as any;
       to: [],
       text: "hello",
       kind: "human",
-      round:1,
+      round: 1,
     });
 
     const body = (await (
@@ -229,7 +229,7 @@ const body = (await (await fetch(base + "/api/state")).json()) as any;
     try {
       const cfg = env.runtimes[0]!.hub.cfg;
       cfg.opencode.baseUrl = `http://127.0.0.1:${port}`;
-      cfg.members.push({ name:"art", type: "opencode", sessionId: "ses_art" });
+      cfg.members.push({ name: "art", type: "opencode", sessionId: "ses_art" });
 
       const body = (await (
         await fetch(`${base}/api/room/${DEFAULT_ROOM_ID}`)

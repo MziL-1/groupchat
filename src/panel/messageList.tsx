@@ -14,9 +14,9 @@ export interface PanelRow {
 
 /** human=青, agent=绿, system=黄. */
 const COLORS = {
-  human:"cyan",
+  human: "cyan",
   agent: "green",
-  system:"yellow",
+  system: "yellow",
 } as const;
 
 /**

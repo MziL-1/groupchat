@@ -32,7 +32,7 @@ export function RoomSidebar({
       {rooms.map((room) => (
 <div
           key={room.id}
-          className={room.id === activeId ? "room room--active" :"room"}
+          className={room.id === activeId ? "room room--active" : "room"}
 onClick={() => onSelect(room.id)}
         >
 <span className="room__name">{room.name}</span>

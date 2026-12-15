@@ -38,7 +38,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
  */
 function readIntField(
   value: unknown,
-  field:string,
+  field: string,
   path: string,
   fallback: number,
   min: number,
@@ -94,7 +94,7 @@ function parseRoom(entry: unknown, index: number, path: string): RoomConfig {
   return {
     id,
     name,
-    maxTurns:readIntField(maxTurns, "maxTurns", path, DEFAULT_MAX_TURNS, 1),
+    maxTurns: readIntField(maxTurns, "maxTurns", path, DEFAULT_MAX_TURNS, 1),
     contextHistoryCount: readIntField(
       contextHistoryCount,
       "contextHistoryCount",
@@ -116,7 +116,7 @@ function parseRoom(entry: unknown, index: number, path: string): RoomConfig {
  * run a command that persists (`/add`, `/new`).
  */
 function normalizeRooms(parsed: Record<string, unknown>, path: string): RoomConfig[] {
-  if (Array.isArray(parsed.rooms)){
+  if (Array.isArray(parsed.rooms)) {
     if (parsed.rooms.length === 0) {
       throw new Error(`Config ${path} has an empty "rooms" array`);
     }
@@ -295,7 +295,7 @@ export function roomConfigView(
   shared: SharedConfig,
 ): GroupConfig {
   return {
-    maxTurns:room.maxTurns,
+    maxTurns: room.maxTurns,
     contextHistoryCount: room.contextHistoryCount,
     members: room.members,
     opencode: shared.opencode,
@@ -341,7 +341,7 @@ function rewriteRooms(
   }
 
   const rooms = mutate(normalizeRooms(parsed, path));
-  const next:Record<string, unknown> = { ...parsed, rooms };
+  const next: Record<string, unknown> = { ...parsed, rooms };
   delete next.members;
   delete next.maxTurns;
   delete next.contextHistoryCount;

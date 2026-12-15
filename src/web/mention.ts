@@ -14,7 +14,7 @@ export interface MentionQuery {
   /** Index of the `@` that opened the picker. */
   at: number;
   /** Text between that `@` and the caret. */
-  prefix:string;
+  prefix: string;
 }
 
 /** Walk-back stops: whitespace ends the name, a second `@` starts over. */

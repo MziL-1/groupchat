@@ -16,7 +16,7 @@ import { RoundBudget } from "../src/rounds";
 import { DEFAULT_ROOM_ID } from "../src/types";
 import type { GroupConfig, Member } from"../src/types";
 
-const YOU: Member = { name: "you", type:"human" };
+const YOU: Member = { name: "you", type: "human" };
 
 function makeCfg(members: Member[]): GroupConfig {
     return {
@@ -93,7 +93,7 @@ describe("listOpenCodeSessions", () => {
 
     expect(list.map((s) => s.id)).toEqual(["ses_new", "ses_old"]);
     expect(list[0]).toEqual({
-      id:"ses_new",
+      id: "ses_new",
       title: "修 bug",
       directory: "F:/xuanxu",
       viewed: 5000,
@@ -157,7 +157,7 @@ authed.opencode.auth = { password: "pw" };
 
 describe("renderSessionList", () => {
   const rows: SessionInfo[] = [
-    { id: "ses_1", title: "改配置", directory:"D:\\GroupChat", viewed: 0 },
+    { id: "ses_1", title: "改配置", directory: "D:\\GroupChat", viewed: 0 },
     { id: "ses_2", title: "", directory: "", viewed: 0 },
   ];
 
@@ -230,7 +230,7 @@ describe("handleCommand /help 含新命令", () => {
 
 describe("handleCommand /add", () => {
   const session: SessionInfo = {
-    id:"ses_attach",
+    id: "ses_attach",
     title: "重构 CLI",
     directory: "D:\\CLIProxyAPI",
     viewed: 123,
@@ -249,7 +249,7 @@ describe("handleCommand /add", () => {
     expect(onDisk.rooms[0].members).toHaveLength(2);
     expect(onDisk.rooms[0].members[1]).toEqual({
       name: "CLI",
-      type:"opencode",
+      type: "opencode",
       sessionId: "ses_attach",
     });
   });
@@ -265,7 +265,7 @@ describe("handleCommand /add", () => {
 
   it("标题 slug 不出字符时回退到 w，重名加 -2 后缀", () => {
     cache.list = [
-      { id: "ses_1", title:"中文标题", directory: "D:\\中文", viewed: 0 },
+      { id: "ses_1", title: "中文标题", directory: "D:\\中文", viewed: 0 },
       {id: "ses_2", title: "", directory: "D:\\中文", viewed: 0 },
     ];
     writeFileSync(
@@ -345,7 +345,7 @@ describe("appendMember", () => {
     writeFileSync(
       configPath,
       JSON.stringify(
-        { _comment: "keep me", _codex_member_disabled:{ a: 1 }, ...cfg },
+        { _comment: "keep me", _codex_member_disabled: { a: 1 }, ...cfg },
         null,
         2,
       ),
@@ -419,15 +419,15 @@ describe("appendMember", () => {
       JSON.stringify({
         rooms: [
           {
-            id:"a",
+            id: "a",
             name: "美术",
             maxTurns: 5,
             contextHistoryCount: 10,
-            members: [{ name: "oc", type:"opencode", sessionId: "s1" }],
+            members: [{ name: "oc", type: "opencode", sessionId: "s1" }],
           },
           {
             id: "b",
-            name:"代码",
+            name: "代码",
             maxTurns: 5,
             contextHistoryCount: 10,
             members: [YOU],
@@ -439,7 +439,7 @@ describe("appendMember", () => {
 
     expect(() =>
       appendMember(configPath, "b", {
-        name:"other",
+        name: "other",
         type: "opencode",
         sessionId: "s1",
       }),
@@ -455,9 +455,9 @@ describe("appendMember", () => {
     writeFileSync(configPath, JSON.stringify(cfg, null, 2), "utf8");
 
     const next = appendMember(configPath, DEFAULT_ROOM_ID, {
-      name:"oc",
+      name: "oc",
       type: "opencode",
-      sessionId:"s9",
+      sessionId: "s9",
     });
 
     expect(next.rooms[0].members).toHaveLength(2);
