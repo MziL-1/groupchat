@@ -674,6 +674,21 @@ this.budget.openRound();
                 .map((m) => m.from),
             ),
           ];
+    // M1 "只标不删":late replies stay out of the recent window but ride
+    // along in their own section, so an important correction still reaches
+    // the group instead of vanishing for everyone but the human. Capped at
+    // the last five so a long stall cannot bloat every envelope.
+    const lateReplies =
+      round === null
+        ? []
+        : history
+            .filter(
+              (m) =>
+                m.kind === "agent" &&
+                m.late === true &&
+                (m.round ?? 0) < round,
+            )
+            .slice(-5);
     for (const name of targets) {
       const member = this.cfg_.members.find((m) => m.name === name);
       if (!member) continue; // parseMentions only yields roster names
@@ -696,6 +711,7 @@ this.budget.openRound();
         round,
         replied,
         memory: this.memory?.render(),
+        late: lateReplies,
       });
       // Advance synchronously so two deliveries in the same tick stay
       // incremental; the catch below rolls it back when delivery fails.

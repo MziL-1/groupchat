@@ -673,7 +673,7 @@ describe("Hub envelope wiring (D1/D2)", () => {
 });
 
 describe("Hub late replies (M1)", () => {
-  it("strips a [Rn] echo and marks an earlier-round reply late: no delivery, no charge, excluded from later envelopes", () => {
+  it("strips a [Rn] echo and marks an earlier-round reply late: no delivery, no charge; later envelopes carry it only in the late section", () => {
     const { hub, fakes, history } = makeHub(cfg([A, B, YOU]));
     hub.humanSay("第一轮");
     hub.humanSay("第二轮"); // round 2
@@ -692,10 +692,13 @@ describe("Hub late replies (M1)", () => {
     });
     expect(hub.notice.some((n) => n.text.includes("迟到"))).toBe(true);
 
-    // A fresh delivery afterwards must not replay the late reply.
+    // A fresh delivery afterwards must not replay it as this round's
+    // answer — but it must stay VISIBLE in its own marked section
+    // (只标不删): the correction is gold, only the timing is wrong.
     hub.humanSay("第三轮"); // round 3
     const envelope = fakes.get("b")!.deliveries.at(-1)!.envelope;
-    expect(envelope).not.toContain("旧话题的回复");
+    expect(envelope).toContain("⚠ 迟到消息");
+    expect(envelope.split("⚠ 迟到消息")[0]).not.toContain("旧话题的回复");
   });
 
   it("heuristic fallback: silent for >= 2 rounds then replying without an echo is late", () => {
@@ -723,6 +726,26 @@ describe("Hub late replies (M1)", () => {
     fakes.get("a")!.reply("a", "@b 慢一轮");
     expect(history.all().at(-1)!.late).toBeUndefined();
     expect(fakes.get("b")!.deliveries).toHaveLength(1);
+  });
+
+  it("carries a late correction to peers in the dedicated ⚠ section, not the fresh window", () => {
+    const { hub, fakes } = makeHub(cfg([A, B, YOU]));
+    hub.humanSay("第一轮");
+    hub.humanSay("第二轮"); // round 2
+    fakes.get("b")!.deliveries.length = 0;
+
+    fakes.get("a")!.reply("a", "@b [R1] 旧话题更正：密码字段要去掉");
+    expect(fakes.get("b")!.deliveries).toHaveLength(0); // not delivered as fresh
+
+    hub.humanSay("第三轮");
+    const env = fakes.get("b")!.deliveries.at(-1)!.envelope;
+    expect(env).toContain("⚠ 迟到消息");
+    expect(env).toContain("旧话题更正");
+    // Only in the late section — never duplicated into 最近消息.
+    expect(env.split("旧话题更正").length - 1).toBe(1);
+    expect(env.indexOf("⚠ 迟到消息")).toBeGreaterThan(
+      env.indexOf("最近消息:"),
+    );
   });
 });
 
