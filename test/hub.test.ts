@@ -725,3 +725,71 @@ describe("Hub late replies (M1)", () => {
     expect(fakes.get("b")!.deliveries).toHaveLength(1);
   });
 });
+
+describe("Hub task mode (/task, M2)", () => {
+  it("startTask broadcasts the goal to every agent and relays replies without @", () => {
+    const { hub, fakes, history } = makeHub(cfg([A, B, YOU]));
+    hub.startTask("实现登录页", 12, 3);
+
+    expect(fakes.get("a")!.deliveries).toHaveLength(1);
+    expect(fakes.get("b")!.deliveries).toHaveLength(1);
+    expect(fakes.get("a")!.deliveries[0]!.envelope).toContain("【任务】实现登录页");
+    expect(hub.taskState()).toMatchObject({
+      goal: "实现登录页",
+      steps: 0,
+      maxSteps: 12,
+      reportEvery: 3,
+    });
+
+    fakes.get("a")!.deliveries.length = 0;
+    fakes.get("b")!.deliveries.length = 0;
+    // No @ in task mode → relayed to every other agent, not history-only.
+    fakes.get("a")!.reply("a", "我先搭好路由层");
+    expect(fakes.get("b")!.deliveries).toHaveLength(1);
+    expect(fakes.get("a")!.deliveries).toHaveLength(0);
+    expect(hub.taskState()!.steps).toBe(1);
+    expect(history.all().at(-1)!.to).toEqual(["b"]);
+  });
+
+  it("reports progress every reportEvery steps and stops at the hard cap", () => {
+    const { hub, fakes } = makeHub(cfg([A, B, YOU]));
+    hub.startTask("测试任务", 4, 2);
+    fakes.get("a")!.deliveries.length = 0;
+    fakes.get("b")!.deliveries.length = 0;
+
+    fakes.get("a")!.reply("a", "第1步");
+    fakes.get("b")!.reply("b", "第2步");
+    expect(
+      hub.notice.filter((n) => n.text.includes("任务进度")),
+    ).toHaveLength(1);
+    fakes.get("a")!.reply("a", "第3步");
+    fakes.get("b")!.reply("b", "第4步");
+    expect(hub.taskState()!.steps).toBe(4);
+
+    fakes.get("a")!.deliveries.length = 0;
+    fakes.get("b")!.deliveries.length = 0;
+    fakes.get("a")!.reply("a", "第5步");
+    expect(hub.taskState()).toBeNull(); // hard cap stopped it
+    expect(hub.notice.some((n) => n.text.includes("硬上限"))).toBe(true);
+    expect(fakes.get("b")!.deliveries).toHaveLength(0);
+  });
+
+  it("ends early when an agent says 任务完成", () => {
+    const { hub } = makeHub(cfg([A, B, YOU]));
+    hub.startTask("做个页面");
+    hub.agentReply("a", "任务完成：页面已交付");
+    expect(hub.taskState()).toBeNull();
+    expect(hub.notice.some((n) => n.text.includes("任务结束"))).toBe(true);
+  });
+
+  it("explicit @ in task mode still addresses only the mentioned member", () => {
+    const { hub, fakes } = makeHub(cfg([A, B, YOU]));
+    hub.startTask("任务", 12, 5);
+    fakes.get("a")!.deliveries.length = 0;
+    fakes.get("b")!.deliveries.length = 0;
+
+    fakes.get("a")!.reply("a", "@b 你接手");
+    expect(fakes.get("b")!.deliveries).toHaveLength(1);
+    expect(fakes.get("a")!.deliveries).toHaveLength(0);
+  });
+});

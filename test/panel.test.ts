@@ -265,6 +265,19 @@ expect(hub.cfg.members).toHaveLength(3);
     expect(history.last(1)[0]?.text).toBe("@codex hi");
   });
 
+  it("starts / reports / stops task mode", () => {
+    const out = handleCommand("/task 实现登录页", ctx());
+    expect(out).toContain("已启动任务");
+    expect(hub.taskState()).toMatchObject({
+      goal: "实现登录页",
+      steps: 0,
+    });
+    expect(handleCommand("/task status", ctx())).toContain("任务进行中");
+    expect(handleCommand("/task stop", ctx())).toBe("任务已停止");
+    expect(hub.taskState()).toBeNull();
+    expect(handleCommand("/task", ctx())).toContain("用法：/task");
+  });
+
   it("hints at /help for an unknown command", () => {
     expect(handleCommand("/bogus", ctx())).toContain("/help");
   });

@@ -91,8 +91,9 @@ function renderHelp(ctx: CommandContext): string {
     "/reload 重载配置，运行时模型回配置默认",
     "/steer @x 文本插话",
     "/queue @x 文本 强制排队投递（不打断正在执行的任务）",
-    "/answer @x答案 在群里回答该成员刚提的问题（不用切 OpenCode 窗口）",
+    "/answer @x 答案 在群里回答该成员刚提的问题（不用切 OpenCode 窗口）",
     "/memory [add 文本|search 词|list] 房间共享知识库：沉淀跨轮结论，agent 也能直接读该文件",
+    "/task 目标 任务模式：agent 自主接力，硬上限 + 定期汇报；/task stop 结束",
   ];
 
   const rules = [
@@ -310,7 +311,11 @@ export function handleCommand(
       return renderHelp(ctx);
     case "/status": {
       const state= ctx.hub.budget.state();
-      return `轮次 ${state.used}/${state.max} · ${state.active ? "进行中" : "未开始"}`;
+      const line = `轮次 ${state.used}/${state.max} · ${state.active ? "进行中" : "未开始"}`;
+      const st = ctx.hub.taskState();
+      return st === null
+        ? line
+        : `${line}\n任务：${st.goal}（第 ${st.steps}/${st.maxSteps} 步）`;
     }
     case "/members": {
       const members = ctx.hub.cfg.members;
@@ -402,6 +407,23 @@ export function handleCommand(
       // delivery mode differs (queue forces the agent to finish its task).
       ctx.hub.humanSay(arg, undefined, "queue");
       return "已按排队投递";
+    }
+    case "/task": {
+      if (arg === "" || arg === "status") {
+        const st = ctx.hub.taskState();
+        if (st === null) {
+          return "当前没有进行中的任务。用法：/task 目标（启动）；/task stop 结束";
+        }
+        return `任务进行中：${st.goal}（第 ${st.steps}/${st.maxSteps} 步，每 ${st.reportEvery} 步汇报）`;
+      }
+      if (arg === "stop") {
+        const had = ctx.hub.taskState() !== null;
+        ctx.hub.stopTask("人工停止");
+        return had ? "任务已停止" : "当前没有进行中的任务";
+      }
+      ctx.hub.startTask(arg);
+      const st = ctx.hub.taskState();
+      return `已启动任务：${arg}（硬上限 ${st?.maxSteps ?? 0} 步，每 ${st?.reportEvery ?? 0} 步汇报）`;
     }
     case "/answer": {
       const match = /^@(\S+)\s+([\s\S]+)$/.exec(arg);

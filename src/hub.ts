@@ -68,6 +68,16 @@ export class Hub {
   private readonly delivered = new Map<string, number>();
   /** Per-member round of their last reply — fallback heuristic when `[Rn]` is missing. */
   private readonly lastReplyRound = new Map<string, number>();
+  /**
+   * Active `/task` mode: agents relay to their peers on every reply until a
+   * hard step cap, with a progress notice every `reportEvery` steps.
+   */
+  private task: {
+    goal: string;
+    steps: number;
+    maxSteps: number;
+    reportEvery: number;
+  } | null = null;
 
   constructor(
     cfg: GroupConfig,
@@ -174,8 +184,7 @@ export class Hub {
 
   /**
    * Agent speech: always lands on screen; only mentioned members are
-   * delivered to, and each addressed reply costs one budget charge.
-   * Exhaustion pushes the ⏸ notice and refuses delivery.
+   * delivered to. (The round budget is advisory — delivery proceeds.)
    *
    * Late replies (M1): an agent may echo the round it is answering as
    * `[Rn]` (B, exact → late when `n < current`). Without the echo, a member
@@ -183,6 +192,12 @@ export class Hub {
    * lag heuristic (A). A late reply is recorded with `late: true` for the
    * UI, but never delivered, never charged, and excluded from later
    * envelopes (addressing filters it).
+   *
+   * Task mode (M2): while a `/task` is active, a reply with no `@` is
+   * relayed to every other agent member so they can see each other's
+   * output and continue; every reply bumps the step count, a progress
+   * notice is pushed every `reportEvery` steps, and the task stops at the
+   * hard cap. Saying "任务完成" ends it early.
    */
   agentReply(memberName: string, text: string): void {
     const parsed = splitRoundEcho(text);
@@ -195,9 +210,20 @@ export class Hub {
         ? parsed.round < round
         : last !== undefined && round - last >= 2);
     const replyRound = parsed.round ?? round;
-    const targets = parseMentions(body, this.roster()).filter(
+    let targets = parseMentions(body, this.roster()).filter(
       (name) => name !== memberName,
     );
+    const completed =
+      this.task !== null &&
+      !late &&
+      (body.includes("任务完成") || body.includes("任务已完成"));
+    // Task mode: no explicit @ means "relay to the team" instead of
+    // history-only; an explicit @ keeps normal addressing.
+    if (this.task !== null && !late && !completed && targets.length === 0) {
+      targets = this.cfg_.members
+        .filter((m) => m.type !== "human" && m.name !== memberName)
+        .map((m) => m.name);
+    }
     this.append(memberName, targets, body, "agent", replyRound, late);
     if (round !== null) {
       this.lastReplyRound.set(memberName, round);
@@ -212,6 +238,26 @@ export class Hub {
       });
       return;
     }
+
+    if (completed) {
+      this.stopTask("成员宣告任务完成");
+      return;
+    }
+    if (this.task !== null) {
+      const task = this.task;
+      if (task.steps >= task.maxSteps) {
+        this.stopTask(`达到硬上限 ${task.maxSteps} 步`);
+        return;
+      }
+      task.steps++;
+      if (task.steps % task.reportEvery === 0) {
+        this.notice.push({
+          level: "info",
+          text: `📋 任务进度（第 ${task.steps}/${task.maxSteps} 步）：${task.goal}`,
+        });
+      }
+    }
+
     if (targets.length === 0) return;
     // Advisory cap only: delivery always proceeds (the old hard stop refused
     // until a human spoke, which froze autonomous runs).
@@ -224,6 +270,42 @@ export class Hub {
       });
     }
     this.deliver(memberName, targets, "queue");
+  }
+
+  /**
+   * Start `/task` mode: broadcast the goal to every agent, then relay each
+   * reply to the team (unless it @s someone specific) up to `maxSteps`.
+   */
+  startTask(goal: string, maxSteps = 12, reportEvery = 5): void {
+    this.task = { goal, steps: 0, maxSteps, reportEvery };
+    this.notice.push({
+      level: "info",
+      text: `🚀 任务开始：${goal}（硬上限 ${maxSteps} 步，每 ${reportEvery} 步汇报）`,
+    });
+    this.humanSay(
+      `@all 【任务】${goal}\n请协作推进，每人说明进展；完成时在回复里写「任务完成」。`,
+    );
+  }
+
+  /** Stop the active task (no-op when none is running). */
+  stopTask(reason?: string): void {
+    if (this.task === null) return;
+    const goal = this.task.goal;
+    this.task = null;
+    this.notice.push({
+      level: "info",
+      text: `⏹ 任务结束：${goal}${reason === undefined ? "" : `（${reason}）`}`,
+    });
+  }
+
+  /** Current task snapshot for `/task` / `/status`; null when idle. */
+  taskState(): {
+    goal: string;
+    steps: number;
+    maxSteps: number;
+    reportEvery: number;
+  } | null {
+    return this.task === null ? null : { ...this.task };
   }
 
   /**
