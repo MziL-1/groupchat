@@ -128,9 +128,63 @@ describe("buildEnvelope", () => {
 
     const envelope = buildEnvelope("bob", "carol", history, makeCfg(3));
 
-    expect(envelope).toContain("alice: charlie");
+expect(envelope).toContain("alice: charlie");
     expect(envelope).toContain("alice: echo");
     expect(envelope).not.toContain("alice: alpha");
     expect(envelope).not.toContain("alice: bravo");
+  });
+
+  it("since= 只给该成员还没见过的增量，旧行不再重放", () => {
+    const history = ["one", "two", "three", "four"].map((t) =>
+      msg("alice", t),
+    );
+
+    const envelope = buildEnvelope("bob", "carol", history, makeCfg(10), {
+      since: 2,
+    });
+
+    expect(envelope).toContain("alice: three");
+    expect(envelope).toContain("alice: four");
+    expect(envelope).not.toContain("alice: one");
+    expect(envelope).not.toContain("alice: two");
+  });
+
+  it("since 太旧时兜底回 contextHistoryCount窗口，不会整段重放", () => {
+    const history = ["one", "two", "three"].map((t) => msg("alice", t));
+
+    const envelope = buildEnvelope("bob", "carol", history, makeCfg(2), {
+      since: 0,
+    });
+
+    expect(envelope).toContain("alice: two");
+    expect(envelope).toContain("alice: three");
+    expect(envelope).not.toContain("alice: one"); // 被窗口截掉
+  });
+
+  it("增量为空时明说无新增，而不是把全历史再贴一遍", () => {
+    const history = [msg("alice", "old")];
+
+    const envelope = buildEnvelope("bob", "carol", history, makeCfg(10), {
+      since: history.length,
+    });
+
+    expect(envelope).toContain("无新增");
+    expect(envelope).not.toContain("alice: old");
+  });
+
+  it("round / replied 进信封头；不传则头行与旧版逐字一致", () => {
+    const history = [msg("alice", "hi")];
+
+    const plain = buildEnvelope("bob", "carol", history, makeCfg());
+    expect(plain).toContain("[GroupChat] from=carol to=bob");
+    expect(plain).not.toContain("round=");
+    expect(plain).not.toContain("本轮已回");
+
+    const tagged = buildEnvelope("bob", "carol", history, makeCfg(), {
+      round: 5,
+      replied: ["alice"],
+    });
+    expect(tagged).toContain("[GroupChat] from=carol to=bob round=R5");
+    expect(tagged).toContain("本轮已回: alice");
   });
 });
