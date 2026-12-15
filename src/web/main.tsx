@@ -16,6 +16,23 @@ interface State {
 /** Last room this browser lookedat, so a reload doesn't bounce you back. */
 const ROOM_KEY = "groupchat.room";
 
+/**
+ * Desktop notice for an agent reply that arrived while the tab is hidden
+ * (batch 2, "加完成通知"): the human can walk away and get pinged instead
+ * of staring at the page. Permission is requested from a real user gesture
+ * (the first send), never on load.
+ */
+function notifyAgentReply(row: { from: string; text: string }): void {
+  if (typeof Notification === "undefined") return;
+  if (!document.hidden || Notification.permission !== "granted") return;
+  const body = row.text.replace(/\s+/g, " ").trim().slice(0, 120);
+  try {
+    new Notification(`${row.from} 回复了`, { body });
+  } catch {
+    /* a browser that refuses the constructor just skips the toast */
+  }
+}
+
 /** How close to the bottom counts as "still following the conversation". */
 const STICKY_PX = 60;
 
@@ -56,6 +73,9 @@ function App() {
   const activeRef = useRef("");
   const detailRef = useRef<RoomDetail | null>(null);
   const scroller = useRef<HTMLDivElement>(null);
+  /** Latest rows for the SSE handler, so it can dedupe/notify without re-subscribing. */
+  const rowsRef = useRef<Row[]>([]);
+  rowsRef.current = rows;
   const [following, setFollowing] = useState(true);
   activeRef.current = activeId;
   detailRef.current = detail;
@@ -116,10 +136,15 @@ rooms?: RoomInfo[];
 
       if (payload.type === "rows"&& payload.rows) {
         const fresh = payload.rows;
+        const seen = new Set(rowsRef.current.map((row) => row.id));
+        const added = fresh.filter((m) => !seen.has(m.id));
+        for (const m of added) {
+          if (m.kind === "agent") notifyAgentReply(m);
+        }
         setRows((prev) =>{
-          const seen = new Set(prev.map((row) => row.id));
-          const added = fresh.filter((m) => !seen.has(m.id)).map(toRow);
-          return added.length === 0 ? prev : [...prev, ...added];
+          const have = new Set(prev.map((row) => row.id));
+          const freshAdded = fresh.filter((m) => !have.has(m.id)).map(toRow);
+          return freshAdded.length === 0 ? prev : [...prev, ...freshAdded];
         });
         return;
       }
@@ -194,6 +219,14 @@ rooms?: RoomInfo[];
 
   const submit = useCallback(
     async (text: string): Promise<SubmitResult> => {
+      // A real user gesture (send) is the only safe time to ask for the
+      // desktop-notification permission.
+      if (
+        typeof Notification !== "undefined" &&
+        Notification.permission === "default"
+      ) {
+        void Notification.requestPermission();
+      }
       const roomId= activeRef.current;
       if (roomId === "") return { echo: null, ok: false };
       try {
