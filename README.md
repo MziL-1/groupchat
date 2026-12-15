@@ -266,6 +266,11 @@ npm test        # vitest
 npm run build   # tsc → dist/
 ```
 
+With the panel running, `node scripts/verify-live.mjs [url]` is a read-only
+smoke check of the live server (page, bundle markers, room list, `/help`);
+set `GROUPCHAT_TOKEN` when it binds a non-loopback host. It exits 1 on any
+failed check, so it can gate a release.
+
 ## License
 
 [MIT](LICENSE) © 2026 MziL-1
