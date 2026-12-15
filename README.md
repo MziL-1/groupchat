@@ -271,6 +271,19 @@ smoke check of the live server (page, bundle markers, room list, `/help`);
 set `GROUPCHAT_TOKEN` when it binds a non-loopback host. It exits 1 on any
 failed check, so it can gate a release.
 
+`node scripts/verify-ordering.mjs [files…]` is the read-only check for a
+recorded room: it parses the `group-history*.jsonl` files already on disk and
+reports round-number regressions that are not marked `late`, `[Rn]` echoes
+that contradict the recorded round, and an implausibly high late rate. It
+understands the round counter restarting with the process, so a restart is
+not mistaken for a room-wide late storm.
+
+`npm run check:spaces` re-runs the dropped-space gate that `npm test`
+enforces (`node scripts/dropped-space.mjs --fix` repairs it). It covers the
+shapes that quietly still compile — `a,b`, `()=>{`, `//note`, `x !=="y"`,
+`,so` — and deliberately not fused words in prose, where every rule that
+fires is also a false positive on `command` or `namespace`.
+
 ## License
 
 [MIT](LICENSE) © 2026 MziL-1
