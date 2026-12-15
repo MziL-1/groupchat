@@ -31,8 +31,11 @@ function files(argv) {
   // controlled experiment is enough to name the whole job).
   return argv.flatMap((arg) => {
     if (!statSync(arg).isDirectory()) return [arg];
+    // A controlled experiment writes the room's own `history.jsonl`, while
+    // the real rooms use `group-history.<room>.jsonl`; inside an explicit
+    // directory any `.jsonl` is a candidate.
     return readdirSync(arg)
-      .filter((f) => /^group-history.*\.jsonl$/.test(f))
+      .filter((f) => f.endsWith(".jsonl"))
       .sort()
       .map((f) => join(arg, f));
   });
