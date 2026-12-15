@@ -68,6 +68,8 @@ interface SetupOpts {
   reconnectBaseMs?: number;
   /** 构造时钉上的模型（`opencode.model` 配置等价物）。 */
   model?: ModelRef;
+  /** Stuck-watchdog silence threshold (ms). */
+  stuckMs?: number;
 }
 
 function setup(members: Member[] = [A], opts: SetupOpts = {}) {
@@ -90,6 +92,7 @@ function setup(members: Member[] = [A], opts: SetupOpts = {}) {
     auth: opts.auth,
     reconnectBaseMs: opts.reconnectBaseMs,
     model: opts.model,
+    stuckMs: opts.stuckMs,
     onNotice: (t) => notices.push(t),
   });
   adapter.onReply((name, text) => replies.push([name, text]));
@@ -1244,5 +1247,51 @@ describe("rememberBounded (replay-dedup sets stay bounded)", () => {
     expect(set.size).toBe(DEDUP_CAP);
     expect(set.has("m-0")).toBe(false);
     expect(set.has(`m-${DEDUP_CAP + 49}`)).toBe(true);
+  });
+});
+
+describe("stuck watchdog (execution silence notice)", () => {
+  it("warns once when a live execution is silent past stuckMs, and again after new activity", async () => {
+    const { adapter, fake, notices } = setup([A], { stuckMs: 1000 });
+    await adapter.start();
+
+    fake.push("session.execution.started", { sessionId: "s-a" });
+    adapter.checkStuck(Date.now() + 500);
+    expect(notices.some((n) => n.includes("无进展"))).toBe(false);
+
+    const later = Date.now() + 2000;
+    adapter.checkStuck(later);
+    const stuck = () => notices.filter((n) => n.includes("无进展"));
+    expect(stuck()).toHaveLength(1);
+    expect(stuck()[0]).toContain("a");
+    adapter.checkStuck(later + 5000); // same episode → not repeated
+    expect(stuck()).toHaveLength(1);
+
+    fake.push("session.step.started", { sessionId: "s-a" }); // activity resets
+    adapter.checkStuck(Date.now() + 2000);
+    expect(stuck()).toHaveLength(2);
+  });
+
+  it("does not warn after the execution ends or while waiting on a question", async () => {
+    const { adapter, fake, notices } = setup([A], { stuckMs: 1000 });
+    await adapter.start();
+
+    fake.push("session.execution.started", { sessionId: "s-a" });
+    fake.push("session.execution.succeeded", { sessionId: "s-a" });
+    adapter.checkStuck(Date.now() + 5000);
+    expect(notices.some((n) => n.includes("无进展"))).toBe(false);
+
+    fake.push("session.execution.started", { sessionId: "s-a" });
+    fake.push("form.created", {
+      form: {
+        id: "frm_q",
+        sessionID: "s-a",
+        metadata: { kind: "question" },
+        fields: [{ key: "q0" }],
+      },
+    });
+    adapter.checkStuck(Date.now() + 5000);
+    expect(notices.some((n) => n.includes("无进展"))).toBe(false);
+    await adapter.stop();
   });
 });

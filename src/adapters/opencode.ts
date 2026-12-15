@@ -82,6 +82,13 @@ export interface OpenCodeAdapterOptions {
    * member permanently. `stop()` aborts and never reconnects.
    */
   reconnectBaseMs?: number;
+  /**
+   * Emit a notice when a live execution has had no SSE activity for this
+   * many ms (stuck tool / hung model call). Default 90_000; tests pass a
+   * small value. Waiting on a `question` form is exempt (that is a human
+   * answer, not a stuck agent).
+   */
+  stuckMs?: number;
   onNotice: (t: string) => void;
 }
 
@@ -227,6 +234,12 @@ export class OpenCodeAdapter implements GroupAdapter {
   private readonly pending = new Map<string, Map<string, string>>();
   /** Pending `question` forms keyed by session id, answerable from the group. */
   private readonly questionForms = new Map<string, PendingQuestion>();
+  /** Live executions: sid → last SSE activity ms (drives the stuck watchdog). */
+  private readonly lastActivity = new Map<string, number>();
+  /** Sessions already warned as stuck in the current execution episode. */
+  private readonly stuckWarned = new Set<string>();
+  private watchdogTimer: ReturnType<typeof setInterval> | null = null;
+  private readonly stuckMs: number;
   private conn: { close(): void } | null = null;
   private cb: ((memberName: string, text: string) => void) | null = null;
   private humanCb: ((memberName: string, text: string) => void) | null = null;
@@ -259,6 +272,7 @@ export class OpenCodeAdapter implements GroupAdapter {
     this.directory = opts.directory ?? process.cwd();
     this.model = opts.model;
     this.reconnectBaseMs = opts.reconnectBaseMs ?? 500;
+    this.stuckMs = opts.stuckMs ?? 90_000;
     this.roster = opts.members;
     for (const member of opts.members) {
       if (member.sessionId) this.bySession.set(member.sessionId, member);
@@ -319,6 +333,38 @@ export class OpenCodeAdapter implements GroupAdapter {
     await this.bootstrapSessions();
     if (this.stopped) return;
     this.openStream();
+    this.startWatchdog();
+  }
+
+  /** Run the stuck check on an unref'd interval; cleared by `stop()`. */
+  private startWatchdog(): void {
+    if (this.watchdogTimer !== null) return;
+    const every = Math.max(20, Math.min(Math.floor(this.stuckMs / 4), 5_000));
+    this.watchdogTimer = setInterval(() => this.checkStuck(), every);
+    this.watchdogTimer.unref?.();
+  }
+
+  /**
+   * Warn once per execution when a live session has had no SSE activity for
+   * `stuckMs`. Public so tests can drive it deterministically with a `now`.
+   * A session waiting on a `question` form is exempt (the human is being
+   * asked, not the agent being stuck).
+   */
+  checkStuck(now: number = Date.now()): void {
+    for (const [sid, last] of this.lastActivity) {
+      if (this.questionForms.has(sid)) {
+        this.lastActivity.set(sid, now);
+        continue;
+      }
+      if (this.stuckWarned.has(sid)) continue;
+      if (now - last < this.stuckMs) continue;
+      this.stuckWarned.add(sid);
+      const member = this.bySession.get(sid);
+      const seconds = Math.round((now - last) / 1000);
+      this.onNotice(
+        `⏳ ${member?.name ?? sid} 已 ${seconds}s 无进展（可能卡住或长工具在途）`,
+      );
+    }
   }
 
   /**
@@ -334,6 +380,12 @@ export class OpenCodeAdapter implements GroupAdapter {
     }
     this.conn?.close();
     this.conn = null;
+    if (this.watchdogTimer !== null) {
+      clearInterval(this.watchdogTimer);
+      this.watchdogTimer = null;
+    }
+    this.lastActivity.clear();
+    this.stuckWarned.clear();
   }
 
   /**
@@ -365,6 +417,10 @@ export class OpenCodeAdapter implements GroupAdapter {
     // 断连窗口：在途缓冲属于已丢失的流，清空它，让重连后从头
     // 重放的 deltas 独占累积——否则同一消息的文本会被拼两遍。
     this.pending.clear();
+    // The outage already has its own reconnect notice; don't misreport
+    // every in-flight session as a stuck agent while nobody is listening.
+    this.lastActivity.clear();
+    this.stuckWarned.clear();
     this.scheduleReconnect();
   }
 
@@ -588,6 +644,22 @@ export class OpenCodeAdapter implements GroupAdapter {
     if (!sid) return;
     const member = this.bySession.get(sid);
     if (!member) return; // 非名册会话：忽略
+
+    // Stuck watchdog bookkeeping: track only while an execution is live.
+    if (type === "session.execution.started" || type === "session.step.started") {
+      this.lastActivity.set(sid, Date.now());
+      this.stuckWarned.delete(sid);
+    } else if (
+      type === "session.execution.succeeded" ||
+      type === "session.execution.failed" ||
+      type === "session.execution.interrupted"
+    ) {
+      this.lastActivity.delete(sid);
+      this.stuckWarned.delete(sid);
+    } else if (this.lastActivity.has(sid)) {
+      this.lastActivity.set(sid, Date.now());
+      this.stuckWarned.delete(sid);
+    }
 
     switch (type) {
       case "session.text.delta": {
