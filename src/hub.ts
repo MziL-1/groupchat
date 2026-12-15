@@ -66,8 +66,19 @@ export class Hub {
   private roundNo = 0;
   /** Per-member history index already delivered — feeds the incremental `since`. */
   private readonly delivered = new Map<string, number>();
-  /** Per-member round of their last reply — fallback heuristic when `[Rn]` is missing. */
+    /** Per-member round of their last reply — fallback heuristic when `[Rn]` is missing. */
   private readonly lastReplyRound = new Map<string, number>();
+  /**
+   * Members already told "that did not go out" — D3, once per round.
+   *
+   * Delivery failures and late replies are silent to their author by
+   * default: the panel sees a notice, the agent seesnothing and cannot
+   * tell whether anyone heard it. The guard keeps a persistently broken
+   * adapter from turning failure into an injection → reply → failure
+   * loop, and it resets with every new round so a later, genuinely new
+   * failure is reported again.
+   */
+  private readonly receipted = new Set<string>();
   /**
    * Active `/task` mode: agents relay to their peers on every reply until a
    * hard step cap, with a progress notice every `reportEvery` steps.
@@ -163,8 +174,9 @@ export class Hub {
     source?: string,
     mode: "queue" | "steer" = "steer",
   ): void {
-    this.budget.openRound();
+this.budget.openRound();
     this.roundNo++;
+    this.receipted.clear(); // one "did not go out" receipt per member per round
     const from = this.humanName();
     const roster = this.roster();
     const mentions = parseMentions(text, roster);
@@ -236,6 +248,15 @@ export class Hub {
         level: "info",
         text: `⏰ ${memberName} 的回复属第 ${replyRound ?? "?"} 轮，判定迟到：不投递、不计预算、不进后续信封`,
       });
+      // D3: the author used to learn nothing — it would sit waiting for a
+      // reaction that can never come. Tell it once, so a genuine correction
+      //can be re-sent instead of vanishing into the history.
+      this.receipt(
+        memberName,
+        `[GroupChat] 你刚才那条被判迟到（第 ${replyRound ?? "?"} 轮 / 当前第 ${round ?? "?"} 轮）：` +
+          `已记入群历史，但没有投递给其他成员、也不会出现在后续信封里。` +
+          `若含关键更正，请重发一次并带上当前轮次 [R${round ?? "?"}]。`,
+      );
       return;
     }
 
@@ -501,8 +522,30 @@ export class Hub {
     this.warn(`${member.name}（${member.type}）适配器未就绪，已降级`);
   }
 
-  private warn(text: string): void {
+    private warn(text: string): void {
     this.notice.push({ level: "warn", text });
+  }
+
+  /**
+   * Tell a member that something it authored did not go out — D3.
+   *
+   * Used for a failed delivery and for a reply judged late: both used
+   * to be visible only in the panel, so the author kept waiting for a
+   * reaction that could never arrive. The receipt is a plain prompt
+   * (marked `metadata.groupchat` by the adapter, so it never reads as
+   * human speech), sent with `steer` becauseit concerns the sender's
+   * own next step. `receipted` caps it at one per member per round — a
+   * persistently failing adapter must not turn into an injection →
+* reply → failure loop — and a receipt whose own delivery fails is
+   * swallowed: the panel already has the warning.
+   */
+  private receipt(to: string, text: string): void {
+    if (this.roundNo === 0 || this.receipted.has(to)) return;
+    const member = this.cfg_.members.find((m) => m.name === to);
+    const adapter = this.adapters[to];
+    if (!member || !adapter || member.type === "human") return;
+    this.receipted.add(to);
+    void adapter.deliver(member, text, "steer").catch(() => {});
   }
 
   /** Absolute index just past the last notice — store this as a cursor. */
@@ -562,9 +605,13 @@ export class Hub {
       if (!member) continue; // parseMentions only yields roster names
       const adapter = this.adapters[name];
       if (!adapter) {
-        if (member.type !== "human") {
+        if (member.type !=="human") {
           this.warn(`${name} 无适配器，消息未投递`);
         }
+        this.receipt(
+          from,
+          `[GroupChat] ${name} 没有适配器，你这条没有投递给它——它在群里不会看到。`,
+        );
         continue;
       }
       // D1: first delivery falls back to the context window; after that
@@ -576,9 +623,22 @@ export class Hub {
         replied,
         memory: this.memory?.render(),
       });
+      // Advance synchronously so two deliveries in the same tick stay
+      // incremental; the catch below rolls it back when delivery fails.
       this.delivered.set(name, history.length);
       void adapter.deliver(member, envelope, mode).catch((error) => {
+        // Roll the cursor back sothe messages this delivery never
+        // carried are picked up by the next envelope instead of being
+        // skipped forever. Advancing synchronously (ratherthan in a
+        // `.then`) keeps two deliveries in the same tick incremental.
+        if (since === undefined) this.delivered.delete(name);
+        else this.delivered.set(name, since);
         this.warn(`投递给 ${name} 失败: ${errorMessage(error)}`);
+        this.receipt(
+          from,
+          `[GroupChat] 你上一条没有投递给 ${name}：${errorMessage(error)}。` +
+            `它已记入群历史，但对方不会自动收到——确认它可用后请重发一次。`,
+        );
       });
     }
   }
