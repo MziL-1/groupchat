@@ -239,3 +239,31 @@ expect(envelope).toContain("alice: charlie");
     expect(blank).not.toContain("房间共享记忆");
   });
 });
+
+describe("迟到分段（只标不删）", () => {
+  const lateMessage = { ...msg("bob", "旧话题的更正"), round: 3, late: true };
+
+  it("迟到消息单独成段并标出轮次，不混进最近消息", () => {
+    const envelope = buildEnvelope(
+      "carol",
+      "alice",
+      [msg("alice", "正常"), lateMessage],
+      makeCfg(),
+      { late: [lateMessage] },
+    );
+    expect(envelope).toContain("⚠ 迟到消息");
+    expect(envelope).toContain("bob（第 3 轮）: 旧话题的更正");
+    // 最近消息区不含迟到条目
+    expect(envelope.split("⚠ 迟到消息")[0]).not.toContain("旧话题的更正");
+  });
+
+  it("没有迟到消息就不出现该段", () => {
+    const envelope = buildEnvelope(
+      "carol",
+      "alice",
+      [msg("alice", "正常")],
+      makeCfg(),
+    );
+    expect(envelope).not.toContain("迟到消息");
+  });
+});

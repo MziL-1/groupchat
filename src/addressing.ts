@@ -95,6 +95,14 @@ export interface EnvelopeOptions {
    * the last N notes. Empty/undefined omits the section entirely.
    */
   memory?: string;
+  /**
+   * Late replies (M1) that must be SEEN but not read as current: they go
+   * to their own "⚠ 迟到消息" section instead ofthe recent window, so a
+   * correction still reaches the group while nobody mistakes it for this
+   * round's answer. The hub filters and trims the list; undefined or an
+   * empty array omits the section.
+   */
+  late?: readonly GroupMessage[];
 }
 
 /**
@@ -137,6 +145,7 @@ export function buildEnvelope(
       : `回复开头请带 [R${opts.round}]（回显本轮轮次，便于识别迟到）`;
   const memory =
     opts.memory !== undefined && opts.memory.trim() !== "" ? opts.memory : null;
+  const late = opts.late ?? [];
 
   const lines = [
     header,
@@ -154,6 +163,15 @@ export function buildEnvelope(
       : ["房间共享记忆（/memory add 文本 可沉淀）：", memory, ""]),
     recent.length === 0 ? "最近消息:（自上次投递后无新增）" :"最近消息:",
     ...recent.map((m) => `${m.from}: ${m.text}`),
+    ...(late.length === 0
+      ? []
+      : [
+          "",
+          "⚠ 迟到消息（可能已过时，仅供更正参考）:",
+          ...late.map(
+            (m) => `${m.from}（第 ${m.round ?? "?"} 轮）: ${m.text}`,
+          ),
+        ]),
   ];
 return lines.join("\n");
 }
