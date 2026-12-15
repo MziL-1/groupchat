@@ -132,11 +132,15 @@
   其中 w 自己的一条被判迟到后**收到了 D3 回执**，按要求带 `[R6]` 重发了更正。
   脚本能识别重启后的轮次重置（人发言重新开 1 轮），否则每次重启都会被误判成
   "整屋迟到"。
-  **边界（诚实表述）**：真实样本证明了**端到端链路**——`[Rn]` → hub 精确解析 →
-  `round < 当前` → `late: true` → 只进 `⚠ 迟到消息` 段 + 作者收 D3 回执并按
-  `[R当前]` 重发；但历史里分不清 `[Rn]` 是 agent 自己写的还是适配器补的
-  （`splitRoundEcho` 会把两者都剥掉）。所以"agent 不写回显时适配器自动补 `[Rn]`"
-  这条兜底路径**仍只由单测覆盖**（`test/replyBuffer.test.ts` + `test/opencode.test.ts`）。
+  **适配器兜底路径已由受控真机样本补上**（临时目录 `m1-live2-yMmLQp`）：agent 被
+  明确要求**不写轮次前缀**，slow 的回复原文只有「慢任务完成」，但记录里 `round=1`、
+  `late=true`——这个 1 只能来自适配器经 `inbox.delivered` 自动补的 `[Rn]`。同一次
+  里 fast 的回复 `late:false`（无整屋误标）；第三轮 fast 信封
+  `slow reply inside the recent window: false` 且 `late text quoted: true`
+  （只出现在 `⚠ 迟到消息` 段）；`verify-ordering`：`messages 6 / agent 3 /
+  late marks 1 (33.3%) / round/echo disagreements 0 / ok ordering consistent`。
+  早先两次空跑是探针钉了不存在的模型 `cpa-gui/deepseek-v4.1-flash`
+  （`provider.no-route`），与投递/迟到逻辑无关。
 - ⬜ **交叉消息造成的重复劳动**：本日至少 5 次因消息滞后/交叉，对同一件事重复评估，
   甚至差点重复实现（谁掉队、interrupt、D3 各自被"再开工"过）。**约定：动手前先
   `git log --oneline -3` + `git status` 再决定**；共享工作树里的半成品红状态只跑
