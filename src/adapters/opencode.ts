@@ -6,6 +6,28 @@ import {
   type PendingQuestion,
 } from "./questionForm.js";
 
+/** Replay-dedup memory cap per id set (oldest ids evicted first). */
+export const DEDUP_CAP = 2000;
+
+/**
+ * Remember one replay-dedup id while keeping the set bounded. Insertion
+ * order lets the oldest entry be dropped once the cap is exceeded — an
+ * unbounded Set of every message/inbox id seen would grow for the whole
+ * life of a long-running process.
+ */
+export function rememberBounded(
+  set: Set<string>,
+  id: string,
+  cap: number = DEDUP_CAP,
+): void {
+  set.add(id);
+  while (set.size > cap) {
+    const oldest = set.values().next().value;
+    if (oldest === undefined) break;
+    set.delete(oldest);
+  }
+}
+
 /** One SSE frame as handed to the adapter by the injected factory. */
 export interface SseEvent {
   event: string;
@@ -637,7 +659,7 @@ export class OpenCodeAdapter implements GroupAdapter {
         const inboxId = str(body.inboxID) ?? str(data.inboxID);
         if (inboxId) {
           if (this.seenInbox.has(inboxId)) return;
-          this.seenInbox.add(inboxId);
+          rememberBounded(this.seenInbox, inboxId);
         }
         this.humanCb?.(member.name, text);
         return;
@@ -672,7 +694,7 @@ export class OpenCodeAdapter implements GroupAdapter {
     if (!parts || parts.size === 0) return;
     const text = [...parts.values()].join("");
     for (const key of parts.keys()) {
-      this.done.add(key.split("|")[0]!);
+      rememberBounded(this.done, key.split("|")[0]!);
     }
     this.pending.delete(sid);
     if (text.length > 0) this.cb?.(member.name, text);

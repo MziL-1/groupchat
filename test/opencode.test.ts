@@ -1,7 +1,11 @@
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
-import { OpenCodeAdapter } from "../src/adapters/opencode";
+import {
+  DEDUP_CAP,
+  OpenCodeAdapter,
+  rememberBounded,
+} from "../src/adapters/opencode";
 import { History } from "../src/history";
 import { Hub } from "../src/hub";
 import { RoundBudget } from "../src/rounds";
@@ -1220,5 +1224,25 @@ describe("OpenCodeAdapter 运行时切模型（setModel）", () => {
 
     await adapter.deliver(A, "信封2", "queue");
     expect(pins(calls)).toHaveLength(1); // 告警后语义不变：不重钉
+  });
+});
+
+describe("rememberBounded (replay-dedup sets stay bounded)", () => {
+  it("evicts the oldest ids once the cap is exceeded", () => {
+    const set = new Set<string>();
+    for (let i = 0; i < 5; i++) rememberBounded(set, `id-${i}`, 3);
+
+    expect(set.size).toBe(3);
+    expect(set.has("id-0")).toBe(false);
+    expect(set.has("id-1")).toBe(false);
+    expect([...set]).toEqual(["id-2", "id-3", "id-4"]);
+  });
+
+  it("defaults to DEDUP_CAP and never exceeds it", () => {
+    const set = new Set<string>();
+    for (let i = 0; i < DEDUP_CAP + 50; i++) rememberBounded(set, `m-${i}`);
+    expect(set.size).toBe(DEDUP_CAP);
+    expect(set.has("m-0")).toBe(false);
+    expect(set.has(`m-${DEDUP_CAP + 49}`)).toBe(true);
   });
 });

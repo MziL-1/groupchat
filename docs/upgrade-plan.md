@@ -36,6 +36,8 @@
     其他 agent（带 `@` 仍定向），每人回完计一步
   - 硬上限 12 步、每 5 步推送进度通知；回复里写「任务完成」提前结束
   - `/task status` 查看进展，`/task stop` 人工停止；`/status` 同步显示任务
+- ✅ **adapter 去重 Set 有界**：`done` / `seenInbox` 改用 `rememberBounded`
+  （上限 2000，最旧淘汰），长跑不再慢慢泄漏
 
 ## 协作中发现、仍待处理的问题
 
@@ -49,7 +51,6 @@
 - ⬜ **谁掉队提醒**：目前有迟到通知，缺少「X 已落后 N 轮未发言」的汇总告警。
 - ⬜ **D3 投递失败回执**：预算拒绝路径已随软上限消失；「投递给 X 失败」仍只进
   `hub.notice`，未作为系统行回告发送者。
-- ⬜ **`OpenCodeAdapter` 的 `done` / `seenInbox` Set 无淘汰**：长跑进程慢泄漏。
 - ⬜ **SSE 事件全是 `any` + 手工取值**：缺少归一化的 discriminated union。
 - ⬜ **`OpenCodeAdapter` 职责过多（约 600 行）**：可拆出重连、去重、回复缓冲。
 - ⬜ **非 loopback host 无鉴权**：一旦绑定 `0.0.0.0` 会把会话暴露给局域网。
