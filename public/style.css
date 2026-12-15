@@ -329,6 +329,16 @@ font-weight: 600;
   display: none;
 }
 
+/* Late reply badge — this reply answers a round the group already left. */
+.msg__late {
+  font-size: 11px;
+  padding: 0 5px;
+  border-radius: 4px;
+  background: rgb(245 158 11 / 16%);
+  color: #b45309;
+  font-weight: 600;
+}
+
 .msg__body {
   font-size: 14px;
   line-height: 1.65;

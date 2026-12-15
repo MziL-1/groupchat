@@ -12,6 +12,8 @@ export interface Row {
   ts?: number;
   /** Round this message belongs to; absent for local system lines. */
   round?: number | null;
+  /** True when this reply answers a round the group already left (M1). */
+  late?: boolean;
 }
 
 /** `14:32` — the clock part of a timestamp, locale-independent. */
@@ -118,6 +120,9 @@ export function MessageList({ rows, human }: { rows: Row[]; human: string }) {
                   </span>
                   {round !== null && (
                     <span className="msg__round">{round}</span>
+                  )}
+                  {row.late && (
+                    <span className="msg__late">迟到</span>
                   )}
                   {time !== null && (
                     <time

@@ -257,6 +257,14 @@ expect(hub.cfg.members).toHaveLength(3);
     expect(history.last(1)[0]?.text).toBe("@codex hi");
   });
 
+  it("forwards /queue text to hub.humanSay with forced queue mode", () => {
+    const spy = vi.spyOn(hub, "humanSay");
+    const out = handleCommand("/queue @codex hi", ctx());
+    expect(spy).toHaveBeenCalledWith("@codex hi", undefined, "queue");
+    expect(out).toBe("已按排队投递");
+    expect(history.last(1)[0]?.text).toBe("@codex hi");
+  });
+
   it("hints at /help for an unknown command", () => {
     expect(handleCommand("/bogus", ctx())).toContain("/help");
   });

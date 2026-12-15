@@ -616,3 +616,85 @@ describe("Hub notice buffer (bounded tail)", () => {
     expect(hub.noticesAfter(webCursor).map((n) => n.text)).toEqual(["three"]);
   });
 });
+
+describe("Hub envelope wiring (D1/D2)", () => {
+  it("passes round / replied / identity and sends only the delta after the first delivery", () => {
+    const { hub, fakes } = makeHub(cfg([A, B, YOU]));
+    hub.humanSay("开工");
+
+    const first = fakes.get("b")!.deliveries[0]!.envelope;
+    expect(first).toContain("round=R1");
+    expect(first).toContain("你是群成员 b。");
+    expect(first).toContain("[R1]");
+    expect(first).toContain("you: 开工");
+
+    fakes.get("b")!.deliveries.length = 0;
+    fakes.get("a")!.reply("a", "@b 第一句");
+
+    const second = fakes.get("b")!.deliveries[0]!.envelope;
+    expect(second).toContain("a: @b 第一句");
+    expect(second).not.toContain("you: 开工"); // already seen, not replayed
+    expect(second).toContain("本轮已回: a");
+  });
+
+  it("humanSay accepts a forced queue mode", () => {
+    const { hub, fakes } = makeHub(cfg([A, B, YOU]));
+    hub.humanSay("@b 跑完这轮", undefined, "queue");
+    expect(fakes.get("b")!.deliveries[0]!.mode).toBe("queue");
+    expect(fakes.get("a")!.deliveries).toHaveLength(0);
+  });
+});
+
+describe("Hub late replies (M1)", () => {
+  it("strips a [Rn] echo and marks an earlier-round reply late: no delivery, no charge, excluded from later envelopes", () => {
+    const { hub, fakes, history } = makeHub(cfg([A, B, YOU]));
+    hub.humanSay("第一轮");
+    hub.humanSay("第二轮"); // round 2
+    fakes.get("b")!.deliveries.length = 0;
+
+    fakes.get("a")!.reply("a", "@b [R1] 旧话题的回复");
+
+    expect(fakes.get("b")!.deliveries).toHaveLength(0);
+    expect(hub.budget.state().used).toBe(0);
+    const late = history.all().at(-1)!;
+    expect(late).toMatchObject({
+      from: "a",
+      text: "@b 旧话题的回复",
+      round: 1,
+      late: true,
+    });
+    expect(hub.notice.some((n) => n.text.includes("迟到"))).toBe(true);
+
+    // A fresh delivery afterwards must not replay the late reply.
+    hub.humanSay("第三轮"); // round 3
+    const envelope = fakes.get("b")!.deliveries.at(-1)!.envelope;
+    expect(envelope).not.toContain("旧话题的回复");
+  });
+
+  it("heuristic fallback: silent for >= 2 rounds then replying without an echo is late", () => {
+    const { hub, fakes, history } = makeHub(cfg([A, B, YOU]));
+    hub.humanSay("第一轮");
+    fakes.get("a")!.reply("a", "@b 回了"); // lastReplyRound[a] = 1
+    expect(history.all().at(-1)!.late).toBeUndefined();
+
+    hub.humanSay("第二轮");
+    hub.humanSay("第三轮"); // round 3 — two rounds since a last spoke
+    fakes.get("b")!.deliveries.length = 0;
+
+    fakes.get("a")!.reply("a", "@b 没带轮次");
+    expect(history.all().at(-1)!.late).toBe(true);
+    expect(fakes.get("b")!.deliveries).toHaveLength(0);
+  });
+
+  it("a one-round lag without an echo is not flagged late", () => {
+    const { hub, fakes, history } = makeHub(cfg([A, B, YOU]));
+    hub.humanSay("第一轮");
+    fakes.get("a")!.reply("a", "@b 答");
+    hub.humanSay("第二轮");
+    fakes.get("b")!.deliveries.length = 0;
+
+    fakes.get("a")!.reply("a", "@b 慢一轮");
+    expect(history.all().at(-1)!.late).toBeUndefined();
+    expect(fakes.get("b")!.deliveries).toHaveLength(1);
+  });
+});

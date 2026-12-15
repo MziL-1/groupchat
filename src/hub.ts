@@ -11,6 +11,21 @@ const EXHAUSTED_NOTICE = "⏸ 轮次用完，等你发言";
 /** Notices are ephemeral — only the tail of this many entries is kept. */
 const NOTICE_CAP = 500;
 
+/**
+ * Leading round echo a reply may carry (B): `[R3] @b …` or `@b [R3] …`.
+ * Only the `[Rn]` token is removed; an `@mention` before it stays intact.
+ */
+const ROUND_ECHO = /^((?:@\S+\s+)?)\[R(\d+)\]\s*/;
+
+function splitRoundEcho(text: string): { text: string; round: number | null } {
+  const match = ROUND_ECHO.exec(text);
+  if (!match) return { text, round: null };
+  return {
+    text: `${match[1] ?? ""}${text.slice(match[0].length)}`,
+    round: Number(match[2]),
+  };
+}
+
 function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
@@ -49,6 +64,10 @@ export class Hub {
   private cfg_: GroupConfig;
   /** Round number opened by humanSay calls; 0 before any human speech. */
   private roundNo = 0;
+  /** Per-member history index already delivered — feeds the incremental `since`. */
+  private readonly delivered = new Map<string, number>();
+  /** Per-member round of their last reply — fallback heuristic when `[Rn]` is missing. */
+  private readonly lastReplyRound = new Map<string, number>();
 
   constructor(
     cfg: GroupConfig,
@@ -127,7 +146,11 @@ export class Hub {
    * keeps the normal addressing rules, source window included: an
    * addressed member is always told.
    */
-  humanSay(text: string, source?: string): void {
+  humanSay(
+    text: string,
+    source?: string,
+    mode: "queue" | "steer" = "steer",
+  ): void {
     this.budget.openRound();
     this.roundNo++;
     const from = this.humanName();
@@ -143,20 +166,50 @@ export class Hub {
     this.append(from, to, text, "human", this.roundNo);
     // Human speech preempts at the next step boundary: a late reply to an
     // already-advanced conversation is worse than dropping the old task.
-    this.deliver(from, targets, "steer");
+    // `/queue @x …` opts into mode=queue for a task that must finish intact.
+    this.deliver(from, targets, mode);
   }
 
   /**
    * Agent speech: always lands on screen; only mentioned members are
    * delivered to, and each addressed reply costs one budget charge.
    * Exhaustion pushes the ⏸ notice and refuses delivery.
+   *
+   * Late replies (M1): an agent may echo the round it is answering as
+   * `[Rn]` (B, exact → late when `n < current`). Without the echo, a member
+   * that was silent for ≥2 rounds and suddenly speaks falls back to the
+   * lag heuristic (A). A late reply is recorded with `late: true` for the
+   * UI, but never delivered, never charged, and excluded from later
+   * envelopes (addressing filters it).
    */
   agentReply(memberName: string, text: string): void {
-    const targets = parseMentions(text, this.roster()).filter(
+    const parsed = splitRoundEcho(text);
+    const body = parsed.text;
+    const round = this.currentRound();
+    const last = this.lastReplyRound.get(memberName);
+    const late =
+      round !== null &&
+      (parsed.round !== null
+        ? parsed.round < round
+        : last !== undefined && round - last >= 2);
+    const replyRound = parsed.round ?? round;
+    const targets = parseMentions(body, this.roster()).filter(
       (name) => name !== memberName,
     );
-    this.append(memberName, targets, text, "agent", this.currentRound());
+    this.append(memberName, targets, body, "agent", replyRound, late);
+    if (round !== null) {
+      this.lastReplyRound.set(memberName, round);
+    } else if (replyRound !== null) {
+      this.lastReplyRound.set(memberName, replyRound);
+    }
 
+    if (late) {
+      this.notice.push({
+        level: "info",
+        text: `⏰ ${memberName} 的回复属第 ${replyRound ?? "?"} 轮，判定迟到：不投递、不计预算、不进后续信封`,
+      });
+      return;
+    }
     if (targets.length === 0) return;
     if (!this.budget.charge()) {
       this.notice.push({ level: "warn", text: EXHAUSTED_NOTICE });
@@ -400,6 +453,20 @@ export class Hub {
     // envelopes of one delivery, so N targets used to mean N identical
     // full-file reads for one message.
     const history = this.history.all();
+    const round = this.currentRound();
+    // D2: who has answered this round (late replies excluded).
+    const replied =
+      round === null
+        ? undefined
+        : [
+            ...new Set(
+              history
+                .filter(
+                  (m) => m.kind === "agent" && m.round === round && !m.late,
+                )
+                .map((m) => m.from),
+            ),
+          ];
     for (const name of targets) {
       const member = this.cfg_.members.find((m) => m.name === name);
       if (!member) continue; // parseMentions only yields roster names
@@ -410,7 +477,15 @@ export class Hub {
         }
         continue;
       }
-      const envelope = buildEnvelope(name, from, history, this.cfg_);
+      // D1: first delivery falls back to the context window; after that
+      // each member only gets what landed since their last delivery.
+      const since = this.delivered.get(name);
+      const envelope = buildEnvelope(name, from, history, this.cfg_, {
+        since,
+        round,
+        replied,
+      });
+      this.delivered.set(name, history.length);
       void adapter.deliver(member, envelope, mode).catch((error) => {
         this.warn(`投递给 ${name} 失败: ${errorMessage(error)}`);
       });
@@ -423,6 +498,7 @@ export class Hub {
     text: string,
     kind: "human" | "agent",
     round: number | null,
+    late = false,
   ): void {
     const message: GroupMessage = {
       id: randomUUID(),
@@ -432,6 +508,7 @@ export class Hub {
       text,
       kind,
       round,
+      ...(late ? { late: true } : {}),
     };
     this.history.append(message);
   }

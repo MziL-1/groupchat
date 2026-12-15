@@ -26,6 +26,7 @@ function toRow(message: {
   kind: "human" | "agent";
   ts?: number;
   round?: number | null;
+  late?: boolean;
 }): Row {
   return {
     id: message.id,
@@ -34,6 +35,7 @@ function toRow(message: {
     text: message.text,
     ts: message.ts,
     round: message.round,
+    late: message.late,
   };
 }
 
@@ -93,7 +95,7 @@ function App() {
       const payload = JSON.parse(event.data) as {
         type: string;
         roomId?: string;
-                rows?: Array<{ id: string; from: string; text: string; kind: "human" | "agent"; ts?: number; round?: number | null }>;
+                rows?: Array<{ id: string; from: string; text: string; kind: "human" | "agent"; ts?: number; round?: number | null; late?: boolean }>;
         notices?: Array<{ text: string }>;
 rooms?: RoomInfo[];
       };

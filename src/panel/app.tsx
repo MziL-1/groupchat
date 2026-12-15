@@ -19,6 +19,7 @@ function toRow(message: GroupMessage): PanelRow {
     from: message.from,
     text: message.text,
     round: message.round,
+    late: message.late,
   };
 }
 

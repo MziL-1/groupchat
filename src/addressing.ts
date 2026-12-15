@@ -114,7 +114,9 @@ export function buildEnvelope(
     opts.since === undefined
       ? windowStart
       : Math.max(windowStart, Math.min(opts.since, history.length));
-  const recent = history.slice(start);
+  // Late replies stay in history for the human UI but never re-enter an
+  // agent's fresh context: they answer a round the group already left.
+  const recent = history.slice(start).filter((m) => !m.late);
 
   const header =
     opts.round === undefined || opts.round === null
@@ -124,10 +126,18 @@ export function buildEnvelope(
     opts.replied === undefined || opts.replied.length === 0
       ? null
       : `本轮已回: ${opts.replied.join("、")}`;
+  const echo =
+    opts.round === undefined || opts.round === null
+      ? null
+      : `回复开头请带 [R${opts.round}]（回显本轮轮次，便于识别迟到）`;
 
   const lines = [
     header,
     ...(replied === null ? [] : [replied]),
+    // Without this line a freshly attached window doesn't know it is `to`
+    // and answers "nobody @'d me" — it fired on /add'ed sessions in E2E.
+    `你是群成员 ${to}。`,
+    ...(echo === null ? [] : [echo]),
     "",
     "规则:",
     ...RULES,

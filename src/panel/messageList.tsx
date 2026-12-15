@@ -8,6 +8,8 @@ export interface PanelRow {
   text: string;
   /** Round this message belongs to — absent for local system lines. */
   round?: number | null;
+  /** True when this reply answers a round the group already left (M1). */
+  late?: boolean;
 }
 
 /** human=青, agent=绿, system=黄. */
@@ -36,10 +38,10 @@ export function MessageList({
   return (
     <Box flexDirection="column">
       {rows.map((row, index) => {
-                const label = roundLabel(row.round);
+        const label = roundLabel(row.round);
         // Trailing badge — `oc: text [R3]`: the round reads like a
         // timestamp andkeeps the sender line's `name: text` shape.
-        const badge = label === null ? "": ` [${label}]`;
+        const badge = `${label === null ? "" : ` [${label}]`}${row.late ? " [迟到]" : ""}`;
         const line =
           row.from === undefined
             ? `${row.text}${badge}`

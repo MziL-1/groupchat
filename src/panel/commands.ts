@@ -81,6 +81,7 @@ function renderHelp(ctx: CommandContext): string {
     "/switch 群聊名|序号 切换当前群聊",
     "/reload 重载配置，运行时模型回配置默认",
     "/steer @x 文本插话",
+    "/queue @x 文本 强制排队投递（不打断正在执行的任务）",
     "/answer @x 答案 在群里回答该成员刚提的问题（不用切 OpenCode 窗口）",
   ];
 
@@ -384,6 +385,13 @@ export function handleCommand(
       ctx.hub.steer(arg);
       // hub.steer already appended the history row — do not echo itagain.
       return "steer 已发送";
+    }
+    case "/queue": {
+      if (arg === "") return "用法：/queue @x 文本";
+      // humanSay opens the round, appends history and delivers — only the
+      // delivery mode differs (queue forces the agent to finish its task).
+      ctx.hub.humanSay(arg, undefined, "queue");
+      return "已按排队投递";
     }
     case "/answer": {
       const match = /^@(\S+)\s+([\s\S]+)$/.exec(arg);

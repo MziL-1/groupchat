@@ -187,4 +187,35 @@ expect(envelope).toContain("alice: charlie");
     expect(tagged).toContain("[GroupChat] from=carol to=bob round=R5");
     expect(tagged).toContain("本轮已回: alice");
   });
+
+  it("names the recipient's own group identity in the envelope", () => {
+    const envelope = buildEnvelope(
+      "bob",
+      "carol",
+      [msg("alice", "hi")],
+      makeCfg(),
+    );
+    expect(envelope).toContain("你是群成员 bob。");
+  });
+
+  it("asks for the [Rn] round echo only when a round is known", () => {
+    const history = [msg("alice", "hi")];
+    const plain = buildEnvelope("bob", "carol", history, makeCfg());
+    expect(plain).not.toContain("[R");
+    const tagged = buildEnvelope("bob", "carol", history, makeCfg(), {
+      round: 4,
+    });
+    expect(tagged).toContain("回复开头请带 [R4]");
+  });
+
+  it("excludes late replies from the context window", () => {
+    const late: GroupMessage = {
+      ...msg("a", "旧话题迟到回复"),
+      late: true,
+    };
+    const history = [msg("alice", "新话题"), late];
+    const envelope = buildEnvelope("bob", "carol", history, makeCfg());
+    expect(envelope).toContain("alice: 新话题");
+    expect(envelope).not.toContain("旧话题迟到回复");
+  });
 });

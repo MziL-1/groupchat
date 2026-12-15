@@ -15,6 +15,12 @@ export interface GroupMessage {
   text: string;
   kind: "human" | "agent";
   round: number | null;
+  /**
+   * Set on an agent reply that answers a round the group has already left
+   * (M1). Kept in history for the human UI, but excluded from later
+   * envelopes so it cannot drag other agents back to an old topic.
+   */
+  late?: boolean;
 }
 
 /**
