@@ -18,16 +18,24 @@
  * `[Rn]` echo survived into history (the hub is supposed to strip it and
  * record the number in `round` instead).
  */
-import { readFileSync, readdirSync } from "node:fs";
-import { basename, resolve } from "node:path";
+import { readFileSync, readdirSync, statSync } from "node:fs";
+import { basename, join, resolve } from "node:path";
 
 const ECHO = /^(?:@\S+\s+)?\[R(\d+)\]/;
 
 function files(argv) {
-  if (argv.length > 0) return argv;
-  return readdirSync(".")
+  if (argv.length === 0) return readdirSync(".")
     .filter((f) => /^group-history.*\.jsonl$/.test(f))
     .sort();
+  // An argument may be a file or a directory (a temp room directory from a
+  // controlled experiment is enough to name the whole job).
+  return argv.flatMap((arg) => {
+    if (!statSync(arg).isDirectory()) return [arg];
+    return readdirSync(arg)
+      .filter((f) => /^group-history.*\.jsonl$/.test(f))
+      .sort()
+      .map((f) => join(arg, f));
+  });
 }
 
 function parse(file) {
