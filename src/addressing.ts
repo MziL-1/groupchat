@@ -90,6 +90,11 @@ export interface EnvelopeOptions {
   round?: number | null;
   /** Members that already replied in that round (D2: "who answered"). */
   replied?: readonly string[];
+  /**
+   * Pre-rendered room shared memory (`Memory.render()`), already trimmed to
+   * the last N notes. Empty/undefined omits the section entirely.
+   */
+  memory?: string;
 }
 
 /**
@@ -130,6 +135,8 @@ export function buildEnvelope(
     opts.round === undefined || opts.round === null
       ? null
       : `回复开头请带 [R${opts.round}]（回显本轮轮次，便于识别迟到）`;
+  const memory =
+    opts.memory !== undefined && opts.memory.trim() !== "" ? opts.memory : null;
 
   const lines = [
     header,
@@ -142,6 +149,9 @@ export function buildEnvelope(
     "规则:",
     ...RULES,
     "",
+    ...(memory === null
+      ? []
+      : ["房间共享记忆（/memory add 文本 可沉淀）：", memory, ""]),
     recent.length === 0 ? "最近消息:（自上次投递后无新增）" :"最近消息:",
     ...recent.map((m) => `${m.from}: ${m.text}`),
   ];

@@ -5,6 +5,7 @@ import { loadConfig, roomConfigView } from "./config.js";
 import { adapterFor, type AdapterFactoryHooks } from "./factory.js";
 import { historyFileFor, History } from "./history.js";
 import { Hub } from "./hub.js";
+import { Memory, memoryFileFor } from "./memory.js";
 import { runPanel } from "./panel/app.js";
 import { startWebServer, type WebServer } from "./web/server.js";
 import { RoundBudget } from"./rounds.js";
@@ -97,6 +98,7 @@ function createRuntime(room: RoomConfig): RoomRuntime {
 history,
     new RoundBudget(room.maxTurns),
     (member) => adapterFor(member, hooks),
+    new Memory(memoryFileFor(room.id)),
   );
   holder.hub = hub;
   return { id: room.id, name: room.name, hub, history};

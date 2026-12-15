@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { buildEnvelope, parseMentions } from "./addressing.js";
 import type { GroupAdapter } from "./adapters/adapter.js";
 import type { GroupMessage, History } from "./history.js";
+import type { Memory } from "./memory.js";
 import { RoundBudget } from "./rounds.js";
 import type { GroupConfig, Member, ModelRef } from "./types.js";
 
@@ -52,6 +53,8 @@ export class Hub {
   private readonly adapters: Record<string, GroupAdapter>;
   private readonly history: History;
   private readonly factory?: (member: Member) => GroupAdapter | null;
+  /** This room's shared knowledge base; rendered into every envelope. */
+  private readonly memory?: Memory;
   /**
    * 成员名 → 当前模型（模型状态的单一事实来源）：构造与 `/reload`
    * 回配置默认，`setModel`（`/model` 命令）写入运行时值；适配器侧
@@ -72,12 +75,14 @@ export class Hub {
     history: History,
     budget: RoundBudget,
     factory?: (member: Member) => GroupAdapter | null,
+    memory?: Memory,
   ) {
     this.cfg_ = cfg;
     this.adapters = adapters;
     this.history = history;
     this.budget = budget;
     this.factory = factory;
+    this.memory = memory;
 
     for (const member of cfg.members) {
       const adapter = adapters[member.name];
@@ -487,6 +492,7 @@ export class Hub {
         since,
         round,
         replied,
+        memory: this.memory?.render(),
       });
       this.delivered.set(name, history.length);
       void adapter.deliver(member, envelope, mode).catch((error) => {

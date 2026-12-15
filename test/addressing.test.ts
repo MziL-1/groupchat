@@ -218,4 +218,24 @@ expect(envelope).toContain("alice: charlie");
     expect(envelope).toContain("alice: 新话题");
     expect(envelope).not.toContain("旧话题迟到回复");
   });
+
+  it("includes the room memory section only when memory text is non-empty", () => {
+    const history = [msg("alice", "hi")];
+    const plain = buildEnvelope("bob", "carol", history, makeCfg());
+    expect(plain).not.toContain("房间共享记忆");
+
+    const withMemory = buildEnvelope("bob", "carol", history, makeCfg(), {
+      memory: "- 约定：测试先跑\n- 目录：D:/GroupChat",
+    });
+    expect(withMemory).toContain("房间共享记忆");
+    expect(withMemory).toContain("- 约定：测试先跑");
+    expect(withMemory.indexOf("房间共享记忆")).toBeLessThan(
+      withMemory.indexOf("最近消息:"),
+    );
+
+    const blank = buildEnvelope("bob", "carol", history, makeCfg(), {
+      memory: "   ",
+    });
+    expect(blank).not.toContain("房间共享记忆");
+  });
 });

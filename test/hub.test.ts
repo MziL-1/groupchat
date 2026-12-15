@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { GroupAdapter } from "../src/adapters/adapter";
 import { History } from "../src/history";
 import { Hub } from "../src/hub";
+import { Memory } from "../src/memory";
 import { RoundBudget } from "../src/rounds";
 import type { GroupConfig, Member, ModelRef } from "../src/types";
 
@@ -101,6 +102,7 @@ function makeHub(
   opts?: {
     factory?: (member: Member) => GroupAdapter | null;
     withoutAdapters?: string[];
+    memory?: Memory;
   },
 ): { hub: Hub; fakes: Map<string, FakeAdapter>; history: History } {
   const history = new History(join(dir, "history.jsonl"));
@@ -114,7 +116,7 @@ function makeHub(
     fakes.set(member.name, fake);
     adapters[member.name] = fake;
   }
-  const hub = new Hub(config, adapters, history, budget, opts?.factory);
+  const hub = new Hub(config, adapters, history, budget, opts?.factory, opts?.memory);
   return { hub, fakes, history };
 }
 
@@ -649,6 +651,24 @@ describe("Hub envelope wiring (D1/D2)", () => {
     hub.humanSay("@b 跑完这轮", undefined, "queue");
     expect(fakes.get("b")!.deliveries[0]!.mode).toBe("queue");
     expect(fakes.get("a")!.deliveries).toHaveLength(0);
+  });
+
+  it("renders this room's shared memory into envelopes; empty memory adds no section", () => {
+    const memory = new Memory(join(dir, "memory.jsonl"));
+    memory.add("w", "约定：改完先跑测试");
+    const { hub, fakes } = makeHub(cfg([A, B, YOU]), { memory });
+    hub.humanSay("开工");
+    const env = fakes.get("a")!.deliveries[0]!.envelope;
+    expect(env).toContain("房间共享记忆");
+    expect(env).toContain("- 约定：改完先跑测试");
+
+    const empty = makeHub(cfg([A, B, YOU]), {
+      memory: new Memory(join(dir, "no-memory.jsonl")),
+    });
+    empty.hub.humanSay("开工");
+    expect(empty.fakes.get("a")!.deliveries[0]!.envelope).not.toContain(
+      "房间共享记忆",
+    );
   });
 });
 
