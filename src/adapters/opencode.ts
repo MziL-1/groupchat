@@ -1,39 +1,19 @@
 import type { Member, ModelRef } from "../types.js";
 import type { GroupAdapter } from "./adapter.js";
+import { rememberBounded } from "./dedup.js";
 import {
   formReplyBody,
   questionFormFromEvent,
   type PendingQuestion,
 } from "./questionForm.js";
-
-/** Replay-dedup memory cap per id set (oldest ids evicted first). */
-export const DEDUP_CAP = 2000;
-
-/**
- * Remember one replay-dedup id while keeping the set bounded. Insertion
- * order lets the oldest entry be dropped once the cap is exceeded — an
- * unbounded Set of every message/inbox id seen would grow for the whole
- * life of a long-running process.
- */
-export function rememberBounded(
-  set: Set<string>,
-  id: string,
-  cap: number = DEDUP_CAP,
-): void {
-  set.add(id);
-  while (set.size > cap) {
-    const oldest = set.values().next().value;
-    if (oldest === undefined) break;
-    set.delete(oldest);
-  }
-}
-
+import { ReplyBuffer } from "./replyBuffer.js";
 import {
   openEventStream,
   type SseEvent,
   type SseFactory,
 } from "./sseStream.js";
 
+export { DEDUP_CAP, rememberBounded } from "./dedup.js";
 export type { SseEvent, SseFactory } from "./sseStream.js";
 
 export interface OpenCodeAdapterOptions {
@@ -210,21 +190,12 @@ export class OpenCodeAdapter implements GroupAdapter {
   private readonly roster: Member[];
   /** Roster lookup: sessionId → member; non-roster events are ignored. */
   private readonly bySession = new Map<string, Member>();
-  /** Completed messageIds — replay dedup (id idempotency). */
-  private readonly done = new Set<string>();
   /** Seen inbox ids — replay dedup for human-window messages. */
   private readonly seenInbox = new Set<string>();
-  /**
-   * Pending reply text: sessionID → `messageId|ordinal` → text.
-   * Flushed wholesale on execution success, dropped on failure.
-   */
-  private readonly pending = new Map<string, Map<string, string>>();
+  /** Reply text assembly, replay dedup and exact-round echo. */
+  private readonly replies = new ReplyBuffer();
   /** Pending `question` forms keyed by session id, answerable from the group. */
   private readonly questionForms = new Map<string, PendingQuestion>();
-  /** Queued inbox id → the round its envelope carried (pre-delivery). */
-  private readonly inboxRound = new Map<string, number>();
-  /** The round a session is currently consuming (set on inbox.delivered). */
-  private readonly activeRound = new Map<string, number>();
   /** Live executions: sid → last SSE activity ms (drives the stuck watchdog). */
   private readonly lastActivity = new Map<string, number>();
   /** Sessions already warned as stuck in the current execution episode. */
@@ -377,8 +348,7 @@ export class OpenCodeAdapter implements GroupAdapter {
     }
     this.lastActivity.clear();
     this.stuckWarned.clear();
-    this.inboxRound.clear();
-    this.activeRound.clear();
+    this.replies.clear();
   }
 
   /**
@@ -409,7 +379,7 @@ export class OpenCodeAdapter implements GroupAdapter {
     this.conn = null;
     // 断连窗口：在途缓冲属于已丢失的流，清空它，让重连后从头
     // 重放的 deltas 独占累积——否则同一消息的文本会被拼两遍。
-    this.pending.clear();
+    this.replies.clearPendingAll();
     // The outage already has its own reconnect notice; don't misreport
     // every in-flight session as a stuck agent while nobody is listening.
     this.lastActivity.clear();
@@ -472,7 +442,7 @@ export class OpenCodeAdapter implements GroupAdapter {
         ? str(item.id) ?? str(item.inboxID)
         : undefined;
       if (inboxId !== undefined && inboxId !== "") {
-        this.inboxRound.set(inboxId, round);
+        this.replies.tagDelivery(inboxId, round);
       }
     }
   }
@@ -538,6 +508,7 @@ export class OpenCodeAdapter implements GroupAdapter {
     // on the stream a moment later and clears the rest.
     this.lastActivity.delete(sid);
     this.stuckWarned.delete(sid);
+    this.replies.forgetExecution(sid);
     const body: unknown = await res.json().catch(() => null);
     if (isRecord(body)) {
       const inner = isRecord(body.data) ? body.data : body;
@@ -690,7 +661,7 @@ export class OpenCodeAdapter implements GroupAdapter {
     ) {
       this.lastActivity.delete(sid);
       this.stuckWarned.delete(sid);
-      this.activeRound.delete(sid);
+      this.replies.forgetExecution(sid);
     } else if (this.lastActivity.has(sid)) {
       this.lastActivity.set(sid, Date.now());
       this.stuckWarned.delete(sid);
@@ -703,11 +674,7 @@ export class OpenCodeAdapter implements GroupAdapter {
         // round, so its replies can echo the exact [Rn].
         const inboxId = str(body.inboxID) ?? str(data.inboxID);
         if (inboxId !== undefined) {
-          const round = this.inboxRound.get(inboxId);
-          if (round !== undefined) {
-            this.inboxRound.delete(inboxId);
-            this.activeRound.set(sid, round);
-          }
+          this.replies.consume(inboxId, sid);
         }
         return;
       }
@@ -715,13 +682,11 @@ export class OpenCodeAdapter implements GroupAdapter {
         const messageId =
           str(body.assistantMessageID) ?? str(body.messageId) ??
           str(data.assistantMessageID) ?? str(data.messageId);
-        if (!messageId || this.done.has(messageId)) return;
+        if (!messageId || this.replies.isDone(messageId)) return;
         const text = str(body.delta) ?? str(body.text) ??
           str(data.delta) ?? str(data.text) ?? "";
         const ord = String(body.ordinal ?? data.ordinal ?? 0);
-        const key = `${messageId}|${ord}`;
-        const parts = this.buffer(sid);
-        parts.set(key, (parts.get(key) ?? "") + text);
+        this.replies.appendPart(sid, `${messageId}|${ord}`, text);
         return;
       }
       case "session.text.ended": {
@@ -729,11 +694,11 @@ export class OpenCodeAdapter implements GroupAdapter {
         const messageId =
           str(body.assistantMessageID) ?? str(body.messageId) ??
           str(data.assistantMessageID) ?? str(data.messageId);
-        if (!messageId || this.done.has(messageId)) return;
+        if (!messageId || this.replies.isDone(messageId)) return;
         const text = str(body.text) ?? str(data.text);
         if (text === undefined) return;
         const ord = String(body.ordinal ?? data.ordinal ?? 0);
-        this.buffer(sid).set(`${messageId}|${ord}`, text);
+        this.replies.setPart(sid, `${messageId}|${ord}`, text);
         return;
       }
       case "session.tool.called": {
@@ -745,8 +710,8 @@ export class OpenCodeAdapter implements GroupAdapter {
         if (rendered !== null) {
           const mid =
             str(body.assistantMessageID) ?? str(body.messageId) ?? sid;
-          if (!this.done.has(mid)) {
-            this.buffer(sid).set(`${mid}|question`, rendered);
+          if (!this.replies.isDone(mid)) {
+            this.replies.setPart(sid, `${mid}|question`, rendered);
           }
           this.flush(sid, member);
         }
@@ -765,7 +730,7 @@ export class OpenCodeAdapter implements GroupAdapter {
         return;
       case "session.execution.failed":
       case "session.execution.interrupted":
-        this.pending.delete(sid); // 失败的在途文本不许流入下一轮
+        this.replies.clearPending(sid); // 失败的在途文本不许流入下一轮
         return;
       case "session.inbox.enqueued": {
         const item = body.item ?? data.item;
@@ -790,42 +755,15 @@ export class OpenCodeAdapter implements GroupAdapter {
     }
   }
 
-  /** Per-session buffer, created on first use. */
-  private buffer(sid: string): Map<string, string> {
-    let parts = this.pending.get(sid);
-    if (!parts) {
-      parts = new Map();
-      this.pending.set(sid, parts);
-    }
-    return parts;
-  }
-
   /**
-   * Emit everything buffered for one session as a single reply, then
-   * clear it. Idempotent by construction: an empty buffer emits nothing,
-   * so `step.ended`, a `question` call and `execution.succeeded` can all
-   * fire for the same turn without double-posting —each just sweeps
-   * whatever the previous one left (usually nothing).
-   *
-   * Emitted message ids go into `done`, which is what makes replayed
-   * frames after a reconnect harmless.
+   * Emit everything buffered for one session as a single reply, then clear
+   * it. `ReplyBuffer.flush` is idempotent by construction: an empty buffer
+   * emits nothing, so `step.ended`, a `question` call and
+   * `execution.succeeded` can all fire for the same turn without
+   * double-posting — each just sweeps whatever the previous one left.
    */
   private flush(sid: string, member: Member): void {
-    const parts = this.pending.get(sid);
-    if (!parts || parts.size === 0) return;
-    const text = [...parts.values()].join("");
-    for (const key of parts.keys()) {
-      rememberBounded(this.done, key.split("|")[0]!);
-    }
-    this.pending.delete(sid);
-    // Exact round echo: the adapter knows which queued item the agent is
-    // consuming, so stamp the reply with it unless the agent already did.
-    // The hub strips this prefix and uses it for precise late detection.
-    const round = this.activeRound.get(sid);
-    const echoed =
-      round !== undefined && !/^(?:@\S+\s+)?\[R\d+\]/.test(text)
-        ? `[R${round}] ${text}`
-        : text;
-    if (echoed.length > 0) this.cb?.(member.name, echoed);
+    const text = this.replies.flush(sid);
+    if (text !== null) this.cb?.(member.name, text);
   }
 }
