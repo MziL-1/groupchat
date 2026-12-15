@@ -512,6 +512,33 @@ export class OpenCodeAdapter implements GroupAdapter {
     return true;
   }
 
+  /**
+   * Interrupt the member's in-flight execution. `steer` only preempts at a
+   * step boundary, so a long tool can keep the agent busy for minutes; this
+   * calls the service's interrupt endpoint (`resume=false` so queued work
+   * does not immediately restart). Returns true when the service accepted
+   * the call (or was running something); false when nothing was running.
+   */
+  async interrupt(member: Member): Promise<boolean> {
+    const sid = member.sessionId;
+    if (!sid) return false;
+    const res = await this.fetchFn(
+      `${this.baseUrl}/api/session/${sid}/interrupt?resume=false`,
+      { method: "POST", headers: this.headers(false) },
+    );
+    if (!res.ok) return false;
+    // Stop the stuck timer right away; the interrupt event normally lands
+    // on the stream a moment later and clears the rest.
+    this.lastActivity.delete(sid);
+    this.stuckWarned.delete(sid);
+    const body: unknown = await res.json().catch(() => null);
+    if (isRecord(body)) {
+      const inner = isRecord(body.data) ? body.data : body;
+      if (inner.interrupted === false) return false;
+    }
+    return true;
+  }
+
   /** Request headers for one call; `json` adds the content type. */
   private headers(json: boolean): Record<string, string> {
     const headers: Record<string, string> = json

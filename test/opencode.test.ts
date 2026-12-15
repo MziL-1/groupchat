@@ -1295,3 +1295,37 @@ describe("stuck watchdog (execution silence notice)", () => {
     await adapter.stop();
   });
 });
+
+describe("interrupt (cancel a long in-flight run)", () => {
+  it("posts to the interrupt endpoint and clears the stuck timer", async () => {
+    const { adapter, fake, calls, notices } = setup([A], { stuckMs: 1000 });
+    await adapter.start();
+    fake.push("session.execution.started", { sessionId: "s-a" });
+
+    expect(await adapter.interrupt(A)).toBe(true);
+    const call = calls.find((c) => c.url.includes("/s-a/interrupt"));
+    expect(call).toBeDefined();
+    expect(call!.url).toContain("resume=false");
+    expect(call!.init.method).toBe("POST");
+
+    adapter.checkStuck(Date.now() + 5000);
+    expect(notices.some((n) => n.includes("无进展"))).toBe(false);
+    await adapter.stop();
+  });
+
+  it("returns false when nothing was running or there is no session", async () => {
+    const { adapter } = setup([A], {
+      respond: () =>
+        new Response(JSON.stringify({ interrupted: false }), { status: 200 }),
+    });
+    await adapter.start();
+    expect(await adapter.interrupt(A)).toBe(false);
+
+    const bare = setup([{ name: "b", type: "opencode" }]);
+    expect(await bare.adapter.interrupt({ name: "b", type: "opencode" })).toBe(
+      false,
+    );
+    await adapter.stop();
+    await bare.adapter.stop();
+  });
+});

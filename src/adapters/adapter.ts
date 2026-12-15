@@ -32,4 +32,10 @@ export interface GroupAdapter {
    * 返回 false 表示当前没有待答提问；不支持的适配器（dsh/codex）不实现。
    */
   answerQuestion?(member: Member, answer: string): Promise<boolean>;
+  /**
+   * Abort the member's in-flight execution (long tool / runaway run).
+   * Returns true when the service accepted the call; unsupported adapters
+   * (dsh/codex) leave it undefined.
+   */
+  interrupt?(member: Member): Promise<boolean>;
 }
