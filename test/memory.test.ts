@@ -17,7 +17,7 @@ afterEach(() => {
 
 describe("Memory", () => {
   it("all() returns [] when the room has no memory yet", () => {
-    expect(new Memory(join(dir,"m.jsonl")).all()).toEqual([]);
+    expect(new Memory(join(dir, "m.jsonl")).all()).toEqual([]);
   });
 
   it("add() persists one JSON line per note, oldest first", () => {
@@ -49,7 +49,7 @@ describe("Memory", () => {
     appendFileSync(file, "{broken json\n");
     memory.add("w", "second");
 
-    expect(memory.all().map((n) => n.text)).toEqual(["first","second"]);
+    expect(memory.all().map((n) => n.text)).toEqual(["first", "second"]);
   });
 
   it("search matches text and author, case-insensitively", () => {

@@ -26,7 +26,7 @@ export function RoomSidebar({
           ＋ 新建
         </button>
       </div>
-      {rooms.length === 0&& (
+      {rooms.length === 0 && (
         <div className="messages__empty">还没有群聊</div>
       )}
       {rooms.map((room) => (

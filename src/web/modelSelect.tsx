@@ -39,7 +39,7 @@ export function ModelSelect({
     return () => {
       dead = true;
     };
-  },[]);
+  }, []);
 
   const current = value ? `${value.providerID}/${value.modelID}` : "";
 
@@ -70,10 +70,10 @@ export function ModelSelect({
       className="member__model"
       aria-label="模型"
       value={current}
-      onChange={(event) =>onChange(event.target.value)}
+      onChange={(event) => onChange(event.target.value)}
     >
       {current === "" && <option value="">（默认模型）</option>}
-      {current !== "" &&!has(models, current) && (
+      {current !== "" && !has(models, current) && (
         <option value={current}>{current}</option>
       )}
       {models.map((model) => {

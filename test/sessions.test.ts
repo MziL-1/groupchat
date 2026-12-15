@@ -53,21 +53,21 @@ let history: History;
 let hub: Hub;
 let cache: SessionCache;
 
-beforeEach(() =>{
+beforeEach(() => {
   dir = mkdtempSync(join(tmpdir(), "groupchat-sessions-"));
   configPath = join(dir, "group.json");
   history = new History(join(dir, "history.jsonl"));
   cache = { list: [] };
   const cfg = makeCfg([YOU]);
   hub = new Hub(cfg, {}, history, new RoundBudget(cfg.maxTurns));
-  writeFileSync(configPath, JSON.stringify(cfg, null, 2),"utf8");
+  writeFileSync(configPath, JSON.stringify(cfg, null, 2), "utf8");
 });
 
 afterEach(() => {
   rmSync(dir, { recursive: true, force: true });
 });
 
-const ctx = (fetchFn?: typeof fetch) =>({
+const ctx = (fetchFn?: typeof fetch) => ({
   hub,
   configPath,
   history,
@@ -158,7 +158,7 @@ authed.opencode.auth = { password: "pw" };
 describe("renderSessionList", () => {
   const rows: SessionInfo[] = [
     { id: "ses_1", title: "改配置", directory:"D:\\GroupChat", viewed: 0 },
-    { id: "ses_2", title: "", directory: "",viewed: 0 },
+    { id: "ses_2", title: "", directory: "", viewed: 0 },
   ];
 
   it("标题空显示（未命名），工作区空显示 ?，时间 0 显示 —", () => {
@@ -168,7 +168,7 @@ describe("renderSessionList", () => {
     expect(out).toContain("[2] （未命名） · ? · —");
   });
 
-  it("超出上限时标注只列最近 N 个，序号仍指向完整缓存", () =>{
+  it("超出上限时标注只列最近 N 个，序号仍指向完整缓存", () => {
     const many = Array.from({ length: 25 }, (_, i) => ({
       id: `ses_${i}`,
       title: `t${i}`,
@@ -266,7 +266,7 @@ describe("handleCommand /add", () => {
   it("标题 slug 不出字符时回退到 w，重名加 -2 后缀", () => {
     cache.list = [
       { id: "ses_1", title:"中文标题", directory: "D:\\中文", viewed: 0 },
-      {id: "ses_2", title: "",directory: "D:\\中文", viewed: 0 },
+      {id: "ses_2", title: "", directory: "D:\\中文", viewed: 0 },
     ];
     writeFileSync(
       configPath,
@@ -283,7 +283,7 @@ describe("handleCommand /add", () => {
     handleCommand("/add 1", ctx());
     handleCommand("/add 2", ctx());
 
-    expect(hub.cfg.members.map((m) => m.name)).toEqual(["you", "w", "w-2","w-3"]);
+    expect(hub.cfg.members.map((m) => m.name)).toEqual(["you", "w", "w-2", "w-3"]);
   });
 
   it("非法成员名被拒（@ 寻址只认 [A-Za-z0-9_-]），不写盘", () => {
@@ -293,7 +293,7 @@ describe("handleCommand /add", () => {
     const out = handleCommand("/add 1 bad!", ctx());
 
     expect(out).toContain("成员名只能用字母、数字、_、-");
-    expect(readFileSync(configPath,"utf8")).toBe(before);
+    expect(readFileSync(configPath, "utf8")).toBe(before);
     expect(hub.cfg.members).toHaveLength(1);
   });
 
@@ -326,7 +326,7 @@ cache.list = [session];
     expect(handleCommand("/add", ctx())).toContain(
             "用法：/add 序号|ses_id [名字]",
     );
-        expect(handleCommand("/add 1 a b",ctx())).toContain(
+        expect(handleCommand("/add 1 a b", ctx())).toContain(
       "用法：/add 序号|ses_id [名字]",
     );
   });
@@ -390,9 +390,9 @@ describe("appendMember", () => {
   it("重名或同会话在写盘前就抛出，文件保持原样", () => {
     const cfg = makeCfg([
       YOU,
-      { name: "oc", type: "opencode",sessionId: "s1" },
+      { name: "oc", type: "opencode", sessionId: "s1" },
     ]);
-    writeFileSync(configPath, JSON.stringify(cfg),"utf8");
+    writeFileSync(configPath, JSON.stringify(cfg), "utf8");
 
     expect(() =>
       appendMember(configPath, DEFAULT_ROOM_ID, {
@@ -446,7 +446,7 @@ describe("appendMember", () => {
     ).toThrow("该会话已在群聊「美术」：oc");
     // 拒绝后 b 群聊没有被改动
     expect(
-      JSON.parse(readFileSync(configPath,"utf8")).rooms[1].members,
+      JSON.parse(readFileSync(configPath, "utf8")).rooms[1].members,
     ).toHaveLength(1);
   });
 

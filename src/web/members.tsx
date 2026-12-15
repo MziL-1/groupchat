@@ -36,7 +36,7 @@ function MemberRow({
   onModel,
 }: {
   member: MemberInfo;
-  onModel: (name: string, ref: string)=> void;
+  onModel: (name: string, ref: string) => void;
 }) {
   if (member.type === "human") {
 return (
@@ -63,7 +63,7 @@ return (
           ? "会话 未建立"
           : `会话 ${member.sessionTitle ??"已建立"}`}
       </span>
-      {member.sessionDir !== null&& (
+      {member.sessionDir !== null && (
         <span className="member__dir">{member.sessionDir}</span>
       )}
     </div>
@@ -79,7 +79,7 @@ export function Members({
 }: {
   detail: RoomDetail | null;
   onAdd: () => void;
-  onReload: () =>void;
+  onReload: () => void;
   onModel: (name: string, ref: string) => void;
 }) {
   if (detail === null) {

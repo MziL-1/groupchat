@@ -37,7 +37,7 @@ export function parseMentions(text: string, roster: string[]): string[] {
   const seen = new Set<string>();
   const mentions: string[] = [];
 
-  const add = (name: string): void =>{
+  const add = (name: string): void => {
     if (!seen.has(name)) {
       seen.add(name);
       mentions.push(name);
@@ -47,14 +47,14 @@ export function parseMentions(text: string, roster: string[]): string[] {
   for (let i =0; i < visible.length; i++) {
     if (visible[i] !== "@") continue;
 
-    if (visible.startsWith(`@${ALL}`, i)&& isBoundary(visible, i + 1 + ALL.length)) {
+    if (visible.startsWith(`@${ALL}`, i) && isBoundary(visible, i + 1 + ALL.length)) {
       for (const name of roster) add(name);
       continue;
     }
 
     for (const name of byLengthDesc) {
       if (
-        visible.startsWith(`@${name}`, i)&&
+        visible.startsWith(`@${name}`, i) &&
         isBoundary(visible, i + 1 + name.length)
       ) {
         add(name);

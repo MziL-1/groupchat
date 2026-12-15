@@ -103,11 +103,11 @@ describe("History", () => {
     appendFileSync(file, `${JSON.stringify(msg("2", "two"))}\n`);
 
     expect(history.all().map((m) => m.id)).toEqual(["1", "2"]);
-    //同一批字节不会被解析两次
-    expect(history.all().map((m) => m.id)).toEqual(["1","2"]);
+    // 同一批字节不会被解析两次
+    expect(history.all().map((m) => m.id)).toEqual(["1", "2"]);
   });
 
-  it("文件被截断/替换 → 缓存重置，不吐出已失效的旧行", () =>{
+  it("文件被截断/替换 → 缓存重置，不吐出已失效的旧行", () => {
     const file = join(dir, "history.jsonl");
     const history = new History(file);
     history.append(msg("1", "one"));
@@ -129,6 +129,6 @@ describe("History", () => {
     history.append(msg("2", "two"));
 
     expect(history.all().map((m) => m.id)).toEqual(["1", "2"]);
-    expect(history.all().map((m) => m.id)).toEqual(["1","2"]);
+    expect(history.all().map((m) => m.id)).toEqual(["1", "2"]);
   });
 });

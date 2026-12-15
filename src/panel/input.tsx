@@ -27,17 +27,17 @@ const [value, setValue] = useState("");
   // those lines straight to thesubmit handler itself instead.
   const { isRawModeSupported } = useStdin();
 
-  useEffect(() =>{
+  useEffect(() => {
     if (!isRawModeSupported) return;
     const timer = setInterval(
-      () =>setCursorOn((on) => !on),
+      () => setCursorOn((on) => !on),
       CURSOR_BLINK_MS,
     );
-    return ()=> clearInterval(timer);
+    return () => clearInterval(timer);
   }, [isRawModeSupported]);
 
   useInput(
-    (input, key) =>{
+    (input, key) => {
       const chunk = key.return ? "\r" : input;
 
       if (chunk.includes("\r") || chunk.includes("\n")) {

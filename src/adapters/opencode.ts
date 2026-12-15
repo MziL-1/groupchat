@@ -61,7 +61,7 @@ export interface OpenCodeAdapterOptions {
 
 /** True for a non-null, non-array object. */
 function isRecord(value: unknown): value is Record<string, unknown>{
-  return typeof value === "object" && value !==null && !Array.isArray(value);
+  return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
 /**
@@ -118,7 +118,7 @@ export function renderQuestions(
     const question = str(raw.question) ?? str(raw.header) ?? "";
     const header = str(raw.header);
     const lines: string[] = [];
-    if (header !== undefined&& header !== question) lines.push(`【${header}】`);
+    if (header !== undefined && header !== question) lines.push(`【${header}】`);
     if (question !== "") lines.push(question);
 
     const options = Array.isArray(raw.options) ? raw.options : [];

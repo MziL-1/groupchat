@@ -28,7 +28,7 @@ export function useSessions(): {
 
   useEffect(() => {
     let dead = false;
-    (async () =>{
+    (async () => {
       try {
         const res = await fetch("/api/sessions", { headers: authHeaders() });
         if (!res.ok) throw new Error(`HTTP ${res.status}`);

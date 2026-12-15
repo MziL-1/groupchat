@@ -24,14 +24,14 @@ describe("parseInline", () => {
     ]);
   });
 
-  it("keeps unmatched markers literal instead of eating the line", () =>{
+  it("keeps unmatched markers literal instead of eating the line", () => {
     expect(parseInline("2 * 3 * 4")).toEqual([
       { type:"text", value: "2 * 3 * 4" },
     ]);
     expect(parseInline("**半截")).toEqual([{ type: "text", value: "**半截" }]);
   });
 
-  it("does not treat emphasis inside code spans as emphasis", () =>{
+  it("does not treat emphasis inside code spans as emphasis", () => {
     expect(parseInline("`**not bold**`")).toEqual([
       { type: "code", value: "**not bold**" },
     ]);
@@ -82,7 +82,7 @@ describe("safeHref", () => {
 });
 
 describe("parseBlocks", () => {
-  it("splits paragraphs on blank lines and keeps hard newlines", () =>{
+  it("splits paragraphs on blank lines and keeps hard newlines", () => {
     const blocks = parseBlocks("第一行\n第二行\n\n第三行");
     expect(blocks).toEqual([
       {
@@ -156,7 +156,7 @@ describe("parseBlocks", () => {
     });
   });
 
-  it("joins an indented continuation line into its list item", () =>{
+  it("joins an indented continuation line into its list item", () => {
     const blocks = parseBlocks("- 甲\n  续行");
     const list = blocks[0]!;
     if (list.type !== "list") throw new Error("expected a list");
@@ -188,7 +188,7 @@ describe("parseBlocks", () => {
     expect(parseBlocks("---")).toEqual([{ type: "hr" }]);
   });
 
-  it("keeps CJK table pipes in prose working end to end", () =>{
+  it("keeps CJK table pipes in prose working end to end", () => {
     // The exact shape AI replies come in: heading, table, list, code.
     const doc = [
       "## 结论",

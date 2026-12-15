@@ -71,7 +71,7 @@ const shared = (): SharedConfig => ({
 function hooksFor(holder: { hub: Hub | null }): AdapterFactoryHooks {
   return {
     config: shared,
-    notice: (text) =>holder.hub?.notice.push({ level: "warn", text }),
+    notice: (text) => holder.hub?.notice.push({ level: "warn", text }),
     fetchFn: fetch,
   };
 }
@@ -122,7 +122,7 @@ const env: PanelEnv = {
   publishConfig: (next) => {
     app= next;
   },
-  stopAll: () =>{
+  stopAll: () => {
     for (const runtime of runtimes) void runtime.hub.stopAll();
     void webServer?.close();
     webServer = null;

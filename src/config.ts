@@ -58,7 +58,7 @@ function parseMembers(value: unknown, path: string): Member[] {
   if (!Array.isArray(value)) {
     throw new Error(`Config ${path} must be a JSON objectwith "members"`);
   }
-  return value.map((entry, index) =>{
+  return value.map((entry, index) => {
     if (!isRecord(entry)) {
       throw new Error(`Member at index ${index} must be an object`);
     }
@@ -211,7 +211,7 @@ function parseService(parsed: Record<string, unknown>): ServiceConfig {
             ...(authUsername !== undefined
               ? { username: authUsername }
               : {}),
-            ...(authPassword !==undefined
+            ...(authPassword !== undefined
               ? { password: authPassword }
               : {}),
           },
@@ -418,7 +418,7 @@ export interface RoomSpec {
 function slugify(name: string): string {
   return name
     .replace(/[^A-Za-z0-9_-]+/g, "-")
-    .replace(/^-+|-+$/g,"")
+    .replace(/^-+|-+$/g, "")
     .slice(0, 32);
 }
 

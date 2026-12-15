@@ -49,7 +49,7 @@ export class Memory {
   all(): MemoryNote[] {
     let raw: string;
     try {
-      raw = readFileSync(this.file,"utf8");
+      raw = readFileSync(this.file, "utf8");
     } catch {
       return []; // no memory yet —an empty room, not an error
     }

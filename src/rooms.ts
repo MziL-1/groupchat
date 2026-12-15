@@ -163,7 +163,7 @@ export function createRoomNav(
     runtimes: env.runtimes,
     currentId,
     go,
-    open: (room) =>{
+    open: (room) => {
       env.runtimes.push(env.createRuntime(room));
       go(room.id);
     },

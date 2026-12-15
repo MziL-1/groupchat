@@ -118,7 +118,7 @@ export function parseInline(text: string): Inline[] {
       const end = text.indexOf("*", i + 1);
       // Same flanking rule: `2 * 3 * 4` must stay literal arithmetic.
       if (
-        end > i + 1&&
+        end > i + 1 &&
         !/\s/.test(text[i + 1]!) &&
         !/\s/.test(text[end - 1]!)
       ) {
@@ -181,7 +181,7 @@ const TABLE_ROW_RE = /^\s*\|.*\|\s*$/;
 
 /** `|---|:--:|` — a separator row: onlypipes, dashes, colons, spaces. */
 function isTableSep(line: string): boolean {
-  return /^[\s|:-]+$/.test(line) &&line.includes("-") && line.includes("|");
+  return /^[\s|:-]+$/.test(line) && line.includes("-") && line.includes("|");
 }
 
 function splitRow(line: string): string[] {
@@ -352,7 +352,7 @@ export function parseBlocks(src: string): Block[] {
 /* ---------------- rendering (React elements only — no HTML strings) --------------- */
 
 function renderInline(nodes: Inline[], key: string): ReactNode {
-  return nodes.map((node, index) =>{
+  return nodes.map((node, index) => {
     const k = `${key}.${index}`;
     switch (node.type) {
       case "text":
@@ -373,7 +373,7 @@ function renderInline(nodes: Inline[], key: string): ReactNode {
         const href = safeHref(node.href);
         const inner = renderInline(node.children, k);
         if (href === null) {
-          //Refused scheme (javascript:, data:) — show the label only.
+          // Refused scheme (javascript:, data:) — show the label only.
           return <Fragment key={k}>{inner}</Fragment>;
         }
         return (
@@ -446,7 +446,7 @@ function renderBlock(block: Block, key: string): ReactNode {
           <table className="md-table">
             <thead>
               <tr>
-                {block.head.map((cell,index) => (
+                {block.head.map((cell, index) => (
                   <th key={index} style={alignStyle(block.align[index] ?? null)}>
                     {renderInline(parseInline(cell), `${key}.h${index}`)}
                   </th>
@@ -454,7 +454,7 @@ function renderBlock(block: Block, key: string): ReactNode {
               </tr>
 </thead>
             <tbody>
-              {block.rows.map((row, rowIndex) =>(
+              {block.rows.map((row, rowIndex) => (
                 <tr key={`${key}.${rowIndex}`}>
                   {row.map((cell, cellIndex) => (
                     <td

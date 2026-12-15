@@ -34,7 +34,7 @@ class FakeAdapter implements GroupAdapter {
     this.envelopes.push(envelope);
   }
 
-  onReply(cb: (memberName: string, text: string)=> void): void {
+  onReply(cb: (memberName: string, text: string) => void): void {
     this.cb = cb;
   }
 
@@ -77,7 +77,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
-  rmSync(dir, { recursive: true,force: true });
+  rmSync(dir, { recursive: true, force: true });
 });
 
 /**
@@ -98,7 +98,7 @@ describe("D3 — delivery failures tell their author", () => {
     a.reply("@b a的第一条"); // a → b fails
     await flush();
 
-    const receipts = a.envelopes.filter((e) =>e.includes("没有投递给 b"));
+    const receipts = a.envelopes.filter((e) => e.includes("没有投递给 b"));
     expect(receipts).toHaveLength(1);
     expect(receipts[0]).toContain("HTTP 500"); // the reason, not a blank
   });
@@ -115,7 +115,7 @@ describe("D3 — delivery failures tell their author", () => {
     hub.humanSay("下一轮"); // new round resets the once-per-round guard
 a.reply("@b 三次");
     await flush();
-    expect(a.envelopes.filter((e) =>e.includes("没有投递给 b"))).toHaveLength(2);
+    expect(a.envelopes.filter((e) => e.includes("没有投递给 b"))).toHaveLength(2);
   });
 
   it("a human sender gets no receipt (there is no session to inject into)", async () => {
@@ -149,7 +149,7 @@ describe("D3 — a failed delivery must not lose the messages", () => {
     await vi.waitFor(() => expect(b.envelopes).toHaveLength(1));
     await flush();
     hub.humanSay("@b 第二条");
-    await vi.waitFor(() =>expect(b.envelopes).toHaveLength(2));
+    await vi.waitFor(() => expect(b.envelopes).toHaveLength(2));
     await flush();
 
     // Incremental from here: the old line is no longer replayed.
@@ -159,7 +159,7 @@ describe("D3 — a failed delivery must not lose the messages", () => {
 });
 
 describe("D3 — a late reply tells its author why nobody reacted", () => {
-  it("receipts the author instead of silently dropping the reply", () =>{
+  it("receipts the author instead of silently dropping the reply", () => {
     hub.humanSay("第一轮");
     hub.humanSay("第二轮");
 
@@ -171,7 +171,7 @@ describe("D3 — a late reply tells its author why nobody reacted", () => {
     expect(hub.notice.some((n) => n.text.includes("判定迟到"))).toBe(true);
   });
 
-  it("a timely reply gets no such receipt", () =>{
+  it("a timely reply gets no such receipt", () => {
     hub.humanSay("第一轮");
 
     a.reply("[R1] 正常回答");

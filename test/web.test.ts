@@ -49,7 +49,7 @@ function runtimeFor(id: string, name: string): RoomRuntime {
 
 /** Collect SSE frames for `ms`, resolving when the window closes. */
 function collect(url: string, ms: number): Promise<unknown[]> {
-  return (async () =>{
+  return (async () => {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), ms);
     const events: unknown[] = [];
@@ -93,7 +93,7 @@ function collect(url: string, ms: number): Promise<unknown[]> {
 }
 
 const sleep = (ms: number): Promise<void> =>
-  new Promise((resolve) =>setTimeout(resolve, ms));
+  new Promise((resolve) => setTimeout(resolve, ms));
 
 beforeEach(async () => {
   dir = mkdtempSync(join(tmpdir(), "groupchat-web-"));
@@ -104,7 +104,7 @@ beforeEach(async () => {
     runtimes: [runtimeFor(DEFAULT_ROOM_ID, DEFAULT_ROOM_NAME)],
     initialRoomId: DEFAULT_ROOM_ID,
     configPath,
-    createRuntime: (room) =>({
+    createRuntime: (room) => ({
       id: room.id,
       name: room.name,
       history: new History(join(dir, historyFileFor(room.id))),
@@ -134,11 +134,11 @@ async function post(path: string, body: unknown) {
     headers: { "content-type": "application/json" },
     body: JSON.stringify(body),
   });
-  return { status: res.status,json: (await res.json()) as any };
+  return { status: res.status, json: (await res.json()) as any };
 }
 
-describe("web server", ()=> {
-  it("serves the shell page", async () =>{
+describe("web server", () => {
+  it("serves the shell page", async () => {
     const res = await fetch(base + "/");
     expect(res.status).toBe(200);
     expect(res.headers.get("content-type")).toContain("text/html");
@@ -168,7 +168,7 @@ const body = (await (await fetch(base + "/api/state")).json()) as any;
     expect(body.initialRoomId).toBe(DEFAULT_ROOM_ID);
   });
 
-  it("serves a room's roster, budget and history", async () =>{
+  it("serves a room's roster, budget and history", async () => {
     env.runtimes[0]!.history.append({
       id: "m1",
       ts: 1,
@@ -202,7 +202,7 @@ const body = (await (await fetch(base + "/api/state")).json()) as any;
   it("resolves a member's session id to the window's original title", async () => {
     // Fake OpenCode service: the roster labels a card by the window's own
     // name, which only the `/api/session` listing knows.
-    const upstream = createServer((req, res) =>{
+    const upstream = createServer((req, res) => {
       if (req.url !== "/api/session") {
         res.writeHead(404).end();
         return;
@@ -272,7 +272,7 @@ const rows = events.find((e) => e.type === "rows");
     );
   });
 
-  it("a slash command echoes instead of speaking", async () =>{
+  it("a slash command echoes instead of speaking", async () => {
     const res = await post(`/api/room/${DEFAULT_ROOM_ID}/message`, {
       text: "/status",
     });
@@ -280,7 +280,7 @@ const rows = events.find((e) => e.type === "rows");
     expect(env.runtimes[0]!.history.all()).toHaveLength(0);
   });
 
-  it("/new creates the room, switches the client and broadcasts rooms",async() => {
+  it("/new creates the room, switches the client and broadcasts rooms", async() => {
     const stream = collect(`${base}/api/events`, 700);
     await sleep(150);
 

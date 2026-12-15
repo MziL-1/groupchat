@@ -40,7 +40,7 @@ afterEach(() => {
   rmSync(dir, { recursive: true, force: true });
 });
 
-const run = (line: string): string =>{
+const run = (line: string): string => {
   const result = handleCommand(line, {
     hub,
     configPath: join(dir, "group.json"),
@@ -54,7 +54,7 @@ const run = (line: string): string =>{
 };
 
 describe("/memory", () => {
-  it("空库给出可执行的下一步，而不是打印一个空标题", () =>{
+  it("空库给出可执行的下一步，而不是打印一个空标题", () => {
     const out = run("/memory");
     expect(out).toContain("还没有条目");
     expect(out).toContain("/memory add");
@@ -65,7 +65,7 @@ describe("/memory", () => {
 
     const list = run("/memory list");
     expect(list).toContain("信封只发增量");
-    expect(list).toContain("you"); //谁记的
+    expect(list).toContain("you"); // 谁记的
     expect(memory.all()).toHaveLength(1);
   });
 
@@ -76,7 +76,7 @@ describe("/memory", () => {
     expect(run("/memory search 根本没有")).toContain("没有匹配");
   });
 
-  it("缺参数或未知子命令给出用法",() => {
+  it("缺参数或未知子命令给出用法", () => {
     expect(run("/memory add")).toContain("用法");
     expect(run("/memory search")).toContain("用法");
     expect(run("/memory bogus")).toContain("用法");

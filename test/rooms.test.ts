@@ -116,11 +116,11 @@ describe("loadConfig migration", () => {
   });
 });
 
-describe("跨群聊会话互斥", () =>{
-  it("同一个会话出现在两个群聊时，加载直接拒绝", () =>{
+describe("跨群聊会话互斥", () => {
+  it("同一个会话出现在两个群聊时，加载直接拒绝", () => {
     const path = writeConfig({
       rooms: [
-        room("a","美术", [{ name: "oc", type: "opencode", sessionId: "s1" }]),
+        room("a", "美术", [{ name: "oc", type: "opencode", sessionId: "s1" }]),
         room("b", "代码", [{ name: "oc2", type: "opencode", sessionId: "s1"}]),
       ],
     });
@@ -145,7 +145,7 @@ describe("跨群聊会话互斥", () =>{
     );
   });
 
-  it("createRoom 拒绝把已被占用的会话拉进新群聊", () =>{
+  it("createRoom 拒绝把已被占用的会话拉进新群聊", () => {
     writeConfig({
       rooms: [
         room("a", "美术", [{ name: "oc", type: "opencode", sessionId: "s1" }]),
@@ -178,7 +178,7 @@ describe("createRoom", () => {
     expect(created!.members[0]!.sessionId).toBe("s1");
     // 中文名 slug 不出字符 → 回退到 room
     expect(created!.id).toBe("room");
-    //磁盘上也是两个群聊
+    // 磁盘上也是两个群聊
     expect(loadConfig(configPath).rooms).toHaveLength(2);
   });
 
@@ -192,7 +192,7 @@ describe("createRoom", () => {
 });
 
   it("群聊重名拒绝，空名字拒绝", () => {
-    writeConfig({ rooms: [room("a","美术", [YOU])] });
+    writeConfig({ rooms: [room("a", "美术", [YOU])] });
 
     expect(() => createRoom(configPath, { name: "美术" })).toThrow(
       "已有群聊「美术」",
@@ -251,7 +251,7 @@ describe("群聊之间的上下文隔离", () => {
     };
 
 const envelopeA = buildEnvelope("oc", "you", a.all(), roomView(app, "美术"));
-    const envelopeB = buildEnvelope("oc","you", b.all(), roomView(app, "代码"));
+    const envelopeB = buildEnvelope("oc", "you", b.all(), roomView(app, "代码"));
 
     expect(envelopeA).toContain("美术群的机密内容");
     expect(envelopeA).not.toContain("代码群的机密内容");
@@ -314,7 +314,7 @@ function navFor(
     runtimes,
     currentId: () => activeId,
     go: () => {},
-    open: () =>{},
+    open: () => {},
     apply: (app) => summarize(app),
     ...overrides,
   };
@@ -424,7 +424,7 @@ rooms: [room("a", "美术", [YOU]), room("b", "代码", [YOU])],
     expect(loadConfig(configPath).rooms).toHaveLength(2);
   });
 
-  it("/new 带序号时按 /sessions 列出的会话建成员", () =>{
+  it("/new 带序号时按 /sessions 列出的会话建成员", () => {
     writeConfig(flatConfig());
     const nav = navFor(
       [{ ...room(DEFAULT_ROOM_ID, DEFAULT_ROOM_NAME, [YOU]) }],
@@ -448,7 +448,7 @@ rooms: [room("a", "美术", [YOU]), room("b", "代码", [YOU])],
     expect(out).toContain("加入 1 个会话");
 const created = loadConfig(configPath).rooms.find((r) => r.name === "美术");
     expect(created!.members[0]).toEqual({
-      //中文标题 slug 不出字符 → autoName 回退到 w（@寻址只认 ASCII）
+      // 中文标题 slug 不出字符 → autoName 回退到 w（@寻址只认 ASCII）
       name: "w",
       type:"opencode",
       sessionId: "ses_b",
@@ -466,7 +466,7 @@ const created = loadConfig(configPath).rooms.find((r) => r.name === "美术");
         [{ ...room(DEFAULT_ROOM_ID, DEFAULT_ROOM_NAME, [YOU]) }],
         DEFAULT_ROOM_ID,
       ),
-      sessions: { list: [{ id: "ses_a", title: "t", directory: "",viewed: 0 }] },
+      sessions: { list: [{ id: "ses_a", title: "t", directory: "", viewed: 0 }] },
     }) as string;
 
     expect(out).toContain("序号超出范围：3");
@@ -505,13 +505,13 @@ describe("reconcile", () => {
     const stubHub = (id: string) =>
       ({
         reload: (cfg: GroupConfig) => rec.reloaded.push(`${id}:${cfg.members.length}`),
-        stopAll: () =>{
+        stopAll: () => {
           rec.stopped.push(id);
         },
       }) as unknown as Hub;
 
     const env: PanelEnv = {
-      runtimes: rooms.map((r)=> ({
+      runtimes: rooms.map((r) => ({
         id: r.id,
         name: r.name,
         hub: stubHub(r.id),
@@ -540,11 +540,11 @@ describe("reconcile", () => {
     commands: { codex:"codex", dsh: "dsh", dshArgs: [] },
 });
 
-  it("新增的群聊被创建，已有的原地重载", () =>{
+  it("新增的群聊被创建，已有的原地重载", () => {
     const { env, rec } = fakeEnv([room("a", "美术", [YOU])]);
     const next = cfg([
-      room("a","美术", [YOU, YOU]),
-      room("b","代码", [YOU]),
+      room("a", "美术", [YOU, YOU]),
+      room("b", "代码", [YOU]),
     ]);
 
     const result = reconcile(env, next);
@@ -560,8 +560,8 @@ describe("reconcile", () => {
 
   it("被删掉的群聊停止适配器并从列表移除", () => {
     const { env, rec } = fakeEnv([
-      room("a","美术", [YOU]),
-      room("b","代码", [YOU]),
+      room("a", "美术", [YOU]),
+      room("b", "代码", [YOU]),
     ]);
 
     const result = reconcile(env, cfg([room("a", "美术", [YOU])]));

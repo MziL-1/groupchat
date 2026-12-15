@@ -58,7 +58,7 @@ function toRow(message: {
 }
 
 function App() {
-  const [rooms,setRooms] = useState<RoomInfo[]>([]);
+  const [rooms, setRooms] = useState<RoomInfo[]>([]);
   const [activeId, setActiveId] = useState("");
   const [detail, setDetail] = useState<RoomDetail | null>(null);
   const [rows, setRows] = useState<Row[]>([]);
@@ -86,7 +86,7 @@ function App() {
   }, []);
 
   // Boot: room list first, then whichever room we last had open.
-  useEffect(()=> {
+  useEffect(() => {
     let dead = false;
     (async () => {
       try {
@@ -104,7 +104,7 @@ function App() {
         if (!dead) setError(reason(e));
       }
     })();
-    return () =>{
+    return () => {
       dead = true;
     };
   }, []);
@@ -143,7 +143,7 @@ function App() {
         for (const m of added) {
           if (m.kind === "agent") notifyAgentReply(m);
         }
-        setRows((prev) =>{
+        setRows((prev) => {
           const have = new Set(prev.map((row) => row.id));
           const freshAdded = fresh.filter((m) => !have.has(m.id)).map(toRow);
           return freshAdded.length === 0 ? prev : [...prev, ...freshAdded];
@@ -215,7 +215,7 @@ function App() {
     setFollowing(true);
   }, []);
 
-  useEffect(()=> {
+  useEffect(() => {
     if (following) jumpToLatest();
   }, [rows, following, jumpToLatest]);
 
@@ -272,7 +272,7 @@ function App() {
   // a human does not @ themselves — with `all` added by the composer.
   const roster =
     detail?.members
-      .filter((member) =>member.name !== human)
+      .filter((member) => member.name !== human)
       .map((member) => member.name) ?? [];
 
   return (
@@ -309,7 +309,7 @@ function App() {
       {dialog === "new"&& (
         <NewRoomDialog
           onSubmit={submit}
-          onClose={() =>setDialog(null)}
+          onClose={() => setDialog(null)}
         />
       )}
       {dialog === "add"&& (

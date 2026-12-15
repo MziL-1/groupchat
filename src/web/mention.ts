@@ -47,7 +47,7 @@ export function findMentionQuery(
   let start = caret;
   while (start > 0 && !STOP.test(text[start- 1]!)) start--;
   if (start === 0 || text[start - 1] !== "@") return null;
-  if (start >= 2&& ASCII_NAME.test(text[start - 2]!)) return null;
+  if (start >= 2 && ASCII_NAME.test(text[start - 2]!)) return null;
   return { at: start - 1, prefix: text.slice(start, caret) };
 }
 

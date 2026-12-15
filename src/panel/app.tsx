@@ -115,7 +115,7 @@ export interface AppProps {
  */
 export function App({ env, nav, activeId, pendingEcho, sessions }: AppProps) {
   const room =
-    env.runtimes.find((r) =>r.id === activeId) ?? env.runtimes[0]!;
+    env.runtimes.find((r) => r.id === activeId) ?? env.runtimes[0]!;
   const hub: Hub = room.hub;
   const history: History = room.history;
 
@@ -171,7 +171,7 @@ export function App({ env, nav, activeId, pendingEcho, sessions }: AppProps) {
       const show = (text: string) => {
         // rows from the command's side effects first, echo last
         refresh();
-        setRows((prev) =>[...prev, { kind: "system", text }]);
+        setRows((prev) => [...prev, { kind: "system", text }]);
       };
       // A switchremounts this component, so anything appended here would
       // be thrown away with it —hand the echo to the incoming instance.
@@ -234,7 +234,7 @@ export function App({ env, nav, activeId, pendingEcho, sessions }: AppProps) {
   ]);
 
   const humanName =
-    hub.cfg.members.find((member) =>member.type === "human")?.name ?? "you";
+    hub.cfg.members.find((member) => member.type === "human")?.name ?? "you";
 
   return (
     <Box flexDirection="column">

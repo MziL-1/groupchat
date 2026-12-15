@@ -14,7 +14,7 @@ const changelog = readFileSync("CHANGELOG.md", "utf8");
 const example = JSON.parse(readFileSync("group.example.json", "utf8"));
 const gitignore = readFileSync(".gitignore", "utf8").split(/\r?\n/);
 
-describe("文档契约", () =>{
+describe("文档契约", () => {
   it("README 逐字列出每个面板命令", () => {
     const commands = [
       "/help",
@@ -46,12 +46,12 @@ describe("文档契约", () =>{
     expect(example.rooms.length).toBeGreaterThan(0);
     const members = example.rooms[0].members;
     expect(members.some((m) => m.type === "human")).toBe(true);
-    //opencode / commands 是所有群共享的顶层设置
+    // opencode / commands 是所有群共享的顶层设置
     expect(example.opencode.baseUrl).toMatch(/^http/);
     expect(typeof example.commands.dsh).toBe("string");
   });
 
-  it("group.json 和所有群聊历史都在 gitignore 里", () =>{
+  it("group.json 和所有群聊历史都在 gitignore 里", () => {
     expect(gitignore).toContain("group.json");
     expect(gitignore).toContain("group-history*.jsonl");
   });
@@ -65,12 +65,12 @@ describe("文档契约", () =>{
  * 坏了"的情况。上一版 README 的表头分隔行就被吃掉过一次，只能靠人眼回读发现。
  */
 describe("文档结构", () => {
-  //仓库里所有 Markdown：README、CHANGELOG，以及 docs/ 下的设计文档与计划。
+  // 仓库里所有 Markdown：README、CHANGELOG，以及 docs/ 下的设计文档与计划。
   const files = [
     "README.md",
     "CHANGELOG.md",
     ...readdirSync("docs", { recursive: true })
-      .filter((name) =>typeof name === "string" && name.endsWith(".md"))
+      .filter((name) => typeof name === "string" && name.endsWith(".md"))
       .map((name) => `docs/${String(name).replace(/\\/g,"/")}`),
   ];
 
@@ -120,7 +120,7 @@ for (const file of files) {
     }
   });
 
-  it("代码围栏成对闭合",() => {
+  it("代码围栏成对闭合", () => {
     for (const file of files) {
       const fences = readFileSync(file, "utf8")
         .split(/\r?\n/)

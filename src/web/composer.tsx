@@ -56,14 +56,14 @@ const query = dismissed ? null : findMentionQuery(value, caret);
     // the Enter that should send. Typing resets this via sync.
     setDismissed(true);
     // Apply the caret the pure function chose: React resets iton render.
-    requestAnimationFrame(()=> {
+    requestAnimationFrame(() => {
       field.current?.focus();
       field.current?.setSelectionRange(next.caret, next.caret);
     });
   };
 
   const open = options.length > 0;
-  //Clamp: the list can shrink under the highlight while typing.
+  // Clamp: the list can shrink under the highlight while typing.
   const active = open ? Math.min(highlight, options.length- 1) : 0;
 
   return (
@@ -75,7 +75,7 @@ const query = dismissed ? null : findMentionQuery(value, caret);
       }}
     >
 <div className="composer__field">
-        {open &&(
+        {open && (
           <div className="mention" role="listbox" aria-label="@补全">
             {options.map((name, index) => (
               <button

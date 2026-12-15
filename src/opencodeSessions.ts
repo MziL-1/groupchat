@@ -51,7 +51,7 @@ export async function listOpenCodeSessions(
   });
   if (!res.ok) throw new Error(`HTTP ${res.status}`);
 
-  const body: unknown = await res.json().catch(()=> null);
+  const body: unknown = await res.json().catch(() => null);
   const data = isRecord(body) && Array.isArray(body.data) ? body.data: [];
 
   const sessions: SessionInfo[] = [];
@@ -86,7 +86,7 @@ export async function listOpenCodeSessions(
  */
 export function renderSessionList(list: SessionInfo[], limit = 20):string {
   const shown = list.slice(0, limit);
-  const lines = shown.map((session, index) =>{
+  const lines = shown.map((session, index) => {
         const title = session.title === "" ? "（未命名）": session.title;
     const directory = session.directory === "" ? "?" : session.directory;
     return `[${index + 1}] ${title} · ${directory} · ${formatTime(session.viewed)}`;

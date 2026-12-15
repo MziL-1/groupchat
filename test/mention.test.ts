@@ -6,11 +6,11 @@ import {
 } from "../src/web/mention";
 
 describe("findMentionQuery", () => {
-  it("finds an empty mention at the start", () =>{
+  it("finds an empty mention at the start", () => {
     expect(findMentionQuery("@", 1)).toEqual({ at: 0, prefix: ""});
   });
 
-  it("finds a half-typed name mid-sentence", () =>{
+  it("finds a half-typed name mid-sentence", () => {
     expect(findMentionQuery("hi @Al", 6)).toEqual({ at: 3, prefix: "Al" });
   });
 
@@ -34,7 +34,7 @@ describe("findMentionQuery", () => {
     expect(findMentionQuery("go @x @AI", 9)).toEqual({ at: 6, prefix: "AI" });
   });
 
-  it("stops at whitespace so a finished mention is left alone", () =>{
+  it("stops at whitespace so a finished mention is left alone", () => {
     expect(findMentionQuery("@AI hello", 9)).toBeNull();
   });
 });

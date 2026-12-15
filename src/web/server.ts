@@ -4,7 +4,7 @@ import {
   type ServerResponse,
 } from "node:http";
 import { readFile } from "node:fs/promises";
-import { extname, join, normalize,sep } from "node:path";
+import { extname, join, normalize, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { basicAuthHeader } from "../adapters/opencode.js";
 import type { ServerEvent } from "./events.js";
@@ -308,7 +308,7 @@ export async function startWebServer(
     // SSE stream takes it as `?token=` because EventSource cannot set
     // headers. Static assets stay open — they carry no secrets, and a
     // LAN visitor without the token can still do nothing with them.
-    if (secret !== undefined &&path.startsWith("/api/")) {
+    if (secret !== undefined && path.startsWith("/api/")) {
       const bearer = req.headers.authorization;
       const given =
         bearer !== undefined && bearer.startsWith("Bearer ")
@@ -348,13 +348,13 @@ export async function startWebServer(
         return;
       }
 
-            if (req.method === "GET" &&!roomMatch[2]) {
+            if (req.method === "GET" && !roomMatch[2]) {
         await ensureTitles(
           target.hub.cfg.members
             .map((m) => m.sessionId)
             .filter((id): id is string => typeof id === "string"),
         );
-        sendJson(res, 200,{
+        sendJson(res, 200, {
           id: target.id,
           name: target.name,
           members: target.hub.cfg.members.map((m) =>
@@ -381,7 +381,7 @@ export async function startWebServer(
               ? result
               : await result;
 
-        sendJson(res,200, { echo, roomId: switched() });
+        sendJson(res, 200, { echo, roomId: switched() });
         return;
       }
     }
@@ -452,7 +452,7 @@ export async function startWebServer(
 
   async function serveStatic(path: string, res: ServerResponse):Promise<void> {
     const rel = path === "/"? "index.html" : decodeURIComponent(path.slice(1));
-    const resolved = normalize(join(PUBLIC_DIR,rel));
+    const resolved = normalize(join(PUBLIC_DIR, rel));
     // Path traversal guard: `normalize` collapses `..`, so anything that
     // still escapes the public directoryis an attack, not a request.
     if (!resolved.startsWith(PUBLIC_DIR.endsWith(sep) ? PUBLIC_DIR : PUBLIC_DIR + sep)) {

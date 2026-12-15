@@ -44,7 +44,7 @@ const TOKEN_KEY ="groupchat-token";
 export function authToken(): string | null {
   const fromUrl = new URLSearchParams(window.location.search).get("token");
   if (fromUrl !== null && fromUrl !== "") {
-    window.sessionStorage.setItem(TOKEN_KEY,fromUrl);
+    window.sessionStorage.setItem(TOKEN_KEY, fromUrl);
     return fromUrl;
   }
   return window.sessionStorage.getItem(TOKEN_KEY);

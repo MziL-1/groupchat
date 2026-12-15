@@ -255,7 +255,7 @@ this.budget.openRound();
         .map((m) => m.name);
     }
     this.append(memberName, targets, body, "agent", replyRound, late);
-    this.awaiting.delete(memberName); //它开口了，不再是"还在等"
+    this.awaiting.delete(memberName); // 它开口了，不再是"还在等"
     if (round !== null) {
       this.lastReplyRound.set(memberName, round);
     } else if (replyRound !== null) {
@@ -269,7 +269,7 @@ this.budget.openRound();
       });
       // D3: the author used to learn nothing — it would sit waiting for a
       // reaction that can never come. Tell it once, so a genuine correction
-      //can be re-sent instead of vanishing into the history.
+      // can be re-sent instead of vanishing into the history.
       this.receipt(
         memberName,
         `[GroupChat] 你刚才那条被判迟到（第 ${replyRound ?? "?"} 轮 / 当前第 ${round ?? "?"} 轮）：` +

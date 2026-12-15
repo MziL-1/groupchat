@@ -104,7 +104,7 @@ function renderHelp(ctx: CommandContext): string {
     `信封 = 群规则 + 最近 ${ctx.hub.cfg.contextHistoryCount} 条历史`,
   ];
 
-  const roster = members.map((member) =>{
+  const roster = members.map((member) => {
     if (member.type === "human") return `${member.name} (human) · —`;
     const model = ctx.hub.modelOf(member.name);
     const modelText = model ? `${model.providerID}/${model.modelID}` : "默认";
@@ -145,7 +145,7 @@ function autoName(session: SessionInfo, taken:readonly string[]): string {
     session.title !== "" ? session.title : basename(session.directory);
   const slug = source
     .replace(/[^A-Za-z0-9_-]+/g, "-")
-    .replace(/^-+|-+$/g,"");
+    .replace(/^-+|-+$/g, "");
   const base = slug !== "" ? slug : "w";
   let candidate = base;
   let n = 2;
@@ -187,7 +187,7 @@ function resolveSession(
  * that window's events without creating a session of its own.
  */
 function addSession(arg: string, ctx: CommandContext): string {
-  const tokens = arg=== "" ? [] : arg.split(/\s+/);
+  const tokens = arg === "" ? [] : arg.split(/\s+/);
   if (tokens.length < 1 || tokens.length >2) {
     return "用法：/add 序号|ses_id [名字]";
   }
@@ -269,10 +269,10 @@ function newRoom(arg: string, ctx: CommandContext): CommandResult {
       : `已创建群聊「${room.name}」· 暂无成员，先 /sessions 再 /add`;
   if (members.length > 0) return head;
 
-  //No indices: hand back the picker so `/add` has something to index.
+  // No indices: hand back the picker so `/add` has something to index.
   const cfg = ctx.hub.cfg;
   const fetchFn = ctx.fetchFn ?? fetch;
-  return listOpenCodeSessions(cfg,fetchFn).then(
+  return listOpenCodeSessions(cfg, fetchFn).then(
     (list) => {
       if (ctx.sessions) ctx.sessions.list = list;
       return `${head}\n${renderSessionList(list)}`;
@@ -346,7 +346,7 @@ export function handleCommand(
         : undefined;
       const target =
         nav.runtimes.find((r) => r.name === arg) ??
-        nav.runtimes.find((r) =>r.id === arg) ??
+        nav.runtimes.find((r) => r.id === arg) ??
         byIndex;
       if (!target) return `没有群聊「${arg}」，/rooms 查看`;
       if (target.id === nav.currentId()) return `已经在群聊「${target.name}」`;
@@ -356,7 +356,7 @@ export function handleCommand(
     case "/new":
       return newRoom(arg, ctx);
     case "/history": {
-      if (arg=== "") {
+      if (arg === "") {
         return formatMessages(
           ctx.history.last(ctx.hub.cfg.contextHistoryCount),
         );

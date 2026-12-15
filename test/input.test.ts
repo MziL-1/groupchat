@@ -3,7 +3,7 @@ import { createElement } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { PanelInput } from "../src/panel/input";
 
-//ink only emits stylecodes when colour is enabled (test env defaults to
+// ink only emits stylecodes when colour is enabled (test env defaults to
 // no TTY → no ANSI); force it so the inverse-video caret is assertable.
 vi.hoisted(() => {
   process.env.FORCE_COLOR = "1";
@@ -14,18 +14,18 @@ const ESC = String.fromCharCode(27);
 afterEach(() => cleanup());
 
 /** Strip ANSI so assertions talk about visible characters, not codes. */
-const strip= (s: string) => s.replace(/\x1b\[[0-9;?]*[a-zA-Z]/g,"");
+const strip= (s: string) => s.replace(/\x1b\[[0-9;?]*[a-zA-Z]/g, "");
 
 interface Panel {
   stdin: { write(data: string): unknown };
 lastFrame: () => string | undefined;
 }
 
-const settle = (ms = 40)=>
+const settle = (ms = 40) =>
   new Promise((resolve) => setTimeout(resolve, ms));
 
 async function open(): Promise<Panel> {
-  const panel = render(createElement(PanelInput, { onSubmit: () =>{} })) as
+  const panel = render(createElement(PanelInput, { onSubmit: () => {} })) as
     unknown as Panel;
   await settle();
   return panel;
@@ -41,7 +41,7 @@ const frame = panel.lastFrame() ?? "";
     expect(strip(frame).trimEnd()).toBe(">");
   });
 
-  it("keeps the caret at the end of the typed text", async () =>{
+  it("keeps the caret at the end of the typed text", async () => {
     const panel = await open();
     panel.stdin.write("hel");
     await settle();
@@ -53,7 +53,7 @@ const frame = panel.lastFrame() ?? "";
 
   it("blinks on a steady cadence while raw mode is live", async () => {
     const panel = await open();
-    const lit = () =>(panel.lastFrame() ?? "").includes(ESC + "[7m");
+    const lit = () => (panel.lastFrame() ?? "").includes(ESC + "[7m");
 
     expect(lit()).toBe(true); // lit on first paint
     await settle(700);
