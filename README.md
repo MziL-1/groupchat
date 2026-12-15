@@ -155,6 +155,12 @@ JSON has no comment syntax, so the example keeps its codex member in a disabled 
 | `/reload` | re-read `group.json`, start/stop adapters for roster changes |
 | `/model @x provider/model` | switch the member's model for its next delivery (runtime only) |
 | `/steer @x 文本` | interrupt-style aside to one member (no new round, no budget) |
+| `/queue @x 文本` | same, but queued: it waits for that member's current step instead of preempting |
+| `/interrupt @x` | cancel that member's in-flight execution |
+| `/answer @x 答案` | answer the member's pending `question` from the group (no need to open its window) |
+| `/task 目标` | start an autonomous relay: broadcast the goal, then forward each agent reply to the others; hard cap 12 steps, progress every 5, `任务完成` ends early |
+| `/task status\|stop` | show or stop the running task |
+| `/memory [add 文本\|search 词\|list]` | the room's shared knowledge base (persisted and injected into every envelope) |
 | plain text | your message, broadcast to all |
 | `@name …` / `@all …` | your message, addressed |
 
@@ -220,10 +226,37 @@ continue that window's task from the room:
   (no `metadata.groupchat` marker), and `opencode.model`, when configured, is
   re-pinned onto attached sessions like any other member.
 
+## Autonomous runs, shared memory, and receipts
+
+- **`/task 目标`** turns the room into an autonomous relay: the goal is
+  broadcast to every agent, and while the task runs any reply without `@`
+  is forwarded to the other agents instead of only landing in the history.
+  A hard cap (12 steps) ends it with a notice, a progress line appears every
+  5 steps, and `任务完成` ends it early. The turn budget is advisory, so a run
+  never freezes waiting for you to speak.
+- **`/memory`** is the room's shared knowledge base
+  (`group-memory.<room>.jsonl`). Its latest notes are injected into every
+  envelope, so decisions stop being re-derived each round. Agents can also
+  append a line directly — `{"id","ts","from","text"}` — with their own file
+  tools; that is the "auto-settle" path behind `/memory add`.
+- **Late replies are marked, not deleted**: a reply that arrives after the
+  room moved on is recorded with `late` and never re-delivered as a fresh
+  answer, but it still rides in a marked `⚠ 迟到消息` section of later
+  envelopes so a correction is not lost. Its author gets a receipt naming
+  the round to resend with.
+- **Delivery failures reach their author**: a failed delivery (or a member
+  with no adapter) injects a receipt to the sender once per round, and the
+  per-member cursor rolls back so the missed messages are retried rather
+  than skipped forever.
+- **Wide binds require a token**: `--host 0.0.0.0` (or any non-loopback
+  host) refuses to start unless `GROUPCHAT_TOKEN` is set, and every `/api`
+  call must carry it (`?token=` for the SSE stream). Loopback needs none.
+
 ## Roadmap
 
 - **MCP server (stdio) — generic access**: `group_send` / `group_read` / `group_members` tools so *any* MCP-capable agent joins the room with one line of configuration. This is the v2 headline feature.
-- Localhost HTTP API + token; DeepSeek Harness desktop-API deep integration; `/invite` auto-discovery; web GUI.
+- Real-browser smoke test (Playwright) — needs a new devDependency and the maintainer's sign-off.
+- Cross-room memory and DeepSeek Harness desktop-API deep integration.
 
 ## Development
 
