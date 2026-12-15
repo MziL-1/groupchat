@@ -36,6 +36,10 @@ describe("format: dropped spaces", () => {
       "const f = (a)=>a;",
       "* the same,so it stays",
       "if (a &&b) return;",
+      '{ type:"text" }',
+      "if (x){",
+      'const s = x ?"a" : "b";',
+      'return"text";',
     ];
     for (const line of bad) {
       expect(
@@ -55,6 +59,10 @@ describe("format: dropped spaces", () => {
       "if (x !== 1) return;",
       "const f = (a) => a;",
       "// a note, and a comma",
+      "const re2 = /(?:a|b)/;",
+      "type T = { name?: string };",
+      "const pick = a ? b : c;",
+      "if (x) { return; }",
     ];
     for (const line of good) {
       expect(

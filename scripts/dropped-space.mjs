@@ -9,16 +9,21 @@
  *   x !== "y" →  x !=="y"     still compiles
  *   // note   →  //note       still compiles
  *   , so      →  ,so          still compiles
+ *   type: "x" →  type:"x"     still compiles
+ *   if (a) {  →  if (a){      still compiles
+ *   a ? b : c →  a ?b :c      still compiles
+ *   return "x" → return"x"    still compiles
  *   see nothing → seenothing  still compiles, unfixable by a cheap rule
  *
- * Only the first five are unambiguous, so those are what this checker
- * covers: a comma glued to the next token, `===` / `!==` / `&&` / `||` /
- * `=>` without a space on both sides, a comment marker glued to its text
- * (URLs exempt), and a comma inside a comment glued to the next word.
- * String, template and regex literals are masked first, so `"a,b"` never
- * trips it. The fused-word case stays out of scope on purpose: every rule
- * that catches `seenothing` also flags `command`, `explicit` or `namespace`,
- * which makes it noise rather than a gate.
+ * The unambiguous shapes are what this checker covers: a comma, colon or
+ * ternary `?` glued to the next token, `===` / `!==` / `&&` / `||` / `=>`
+ * without a space on both sides, a `{` glued to `)`, a keyword glued to a
+ * literal, a comment marker glued to its text (URLs exempt), and a comma
+ * inside a comment glued to the next word. String, template and regex
+ * literals are masked first, so `"a,b"` never trips it; `(?:` and `::` are
+ * not colons in this sense. The fused-word case stays out of scope on
+ * purpose: every rule that catches `seenothing` also flags `command`,
+ * `explicit` or `namespace`, which makes it noise rather than a gate.
  *
  * `test/format.test.ts` runs the same scan over src, test and scripts, so a
  * dropped space fails CI before it reaches review.
@@ -81,8 +86,10 @@ export function tokenize(line, state) {
       continue;
     }
     // A slash right after an operator or opening bracket opens a regex
-    // literal; `[...]` inside it may contain an unescaped slash.
-    if (c === "/" && /[(,=:[!&|?{};]$/.test(chars.map((x) => x.ch).join("").trimEnd())) {
+    // literal; `[...]` inside it may contain an unescaped slash. A line
+    // that starts with a slash is a continuation of the previous line, so
+    // an empty prefix counts as a regex start too.
+    if (c === "/" && /(?:^|[(,=:[!&|?{};])$/.test(chars.map((x) => x.ch).join("").trimEnd())) {
       let inClass = false;
       i++;
       while (i < line.length) {
@@ -138,6 +145,26 @@ export function violationsInLine(line, state) {
       /\s/.test(after) || "),}];".includes(after) || after === PH;
     if (!okBefore) add(chars[start].pos, `${match[0]} needs a space before it`);
     if (!okAfter) add(chars[end - 1].pos + 1, `${match[0]} needs a space after it`);
+  }
+  // A colon glued to what follows: `type:"text"`, `field:string`,
+  // `sed ?"x" :"y"`. A URL's `://`, a `::` and a `(?:` group are excluded.
+  for (const match of code.matchAll(/(?<![:?]):(?=[A-Za-z0-9"'{(<[\u0001])/g)) {
+    add(chars[match.index].pos + 1, "colon glued to the next token");
+  }
+  // `if (x){` — the brace should follow a space, never the paren.
+  for (const match of code.matchAll(/\)\{/g)) {
+    add(chars[match.index + 1].pos, "{ needs a space before it");
+  }
+  // A ternary `?` glued to its branch (`x ?"a" : "b"`).
+  for (const match of code.matchAll(/\?(?=[A-Za-z"'\u0001])/g)) {
+    add(chars[match.index].pos + 1, "? needs a space after it");
+  }
+  // A keyword glued to a literal: `return"text"`, `case"em":`.
+  for (const match of code.matchAll(
+    /\b(?:return|throw|const|let|new|typeof|case)(?=["'\u0001])/g,
+  )) {
+    const end = match.index + match[0].length;
+    add(chars[end - 1].pos + 1, "keyword glued to a literal");
   }
   if (commentStart >= 0 && /^[\p{L}\p{N}]/u.test(line.slice(commentStart))) {
     add(commentStart, "comment marker glued to the text (//text)");

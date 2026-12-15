@@ -281,8 +281,9 @@ not mistaken for a room-wide late storm.
 `npm run check:spaces` re-runs the dropped-space gate that `npm test`
 enforces (`node scripts/dropped-space.mjs --fix` repairs it). It covers the
 shapes that quietly still compile — `a,b`, `()=>{`, `//note`, `x !=="y"`,
-`,so` — and deliberately not fused words in prose, where every rule that
-fires is also a false positive on `command` or `namespace`.
+`,so`, `type:"x"`, `if (a){`, `a ?b :c`, `return"x"` — and deliberately not
+fused words in prose, where every rule that fires is also a false positive
+on `command` or `namespace`.
 
 ## License
 
