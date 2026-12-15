@@ -165,7 +165,7 @@ describe("handleCommand", () => {
     const out = handleCommand("/help", ctx());
     expect(out).toContain("群规则");
     expect(out).toContain("只有被 @ 的成员收到");
-    expect(out).toContain("轮次用完");
+    expect(out).toContain("超过参考上限只提示");
     expect(out).toContain("信封 = 群规则 + 最近 10 条历史");
   });
 

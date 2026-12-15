@@ -6,6 +6,7 @@ import {
 summarize,
 } from "../config.js";
 import type { GroupMessage, History } from "../history.js";
+import { Memory, memoryFileFor } from "../memory.js";
 import type { Hub } from "../hub.js";
 import {
   listOpenCodeSessions,
@@ -39,6 +40,14 @@ export interface CommandContext {
   sessions?: SessionCache;
   fetchFn?: typeof fetch;
   roomNav?: RoomNav;
+  /**
+   * The room's shared notebook. Omitted by callers that do not care
+   * (and by every test that only exercises other commands) — `/memory`
+   * then derives one from the active room's file name, which isexactly
+   * what the panel and the web server want; tests inject one rooted in
+   * a temp dir so the command never writes into the repository.
+   */
+  memory?: Memory;
 }
 
 /**
@@ -82,13 +91,14 @@ function renderHelp(ctx: CommandContext): string {
     "/reload 重载配置，运行时模型回配置默认",
     "/steer @x 文本插话",
     "/queue @x 文本 强制排队投递（不打断正在执行的任务）",
-    "/answer @x 答案 在群里回答该成员刚提的问题（不用切 OpenCode 窗口）",
+    "/answer @x答案 在群里回答该成员刚提的问题（不用切 OpenCode 窗口）",
+    "/memory [add 文本|search 词|list] 房间共享知识库：沉淀跨轮结论，agent 也能直接读该文件",
   ];
 
   const rules = [
     "群规则：",
     "不带 @ 广播给全员，带 @ 只有被 @ 的成员收到",
-    "你每说一句开一轮，被 @ 的回复耗 1 轮，轮次用完显示 ⏸ 等你发言",
+    "你每说一句开一轮，被 @ 的回复计 1 轮；超过参考上限只提示、不拦截",
     `信封 = 群规则 + 最近 ${ctx.hub.cfg.contextHistoryCount} 条历史`,
   ];
 
@@ -406,6 +416,34 @@ export function handleCommand(
           (error) =>
             `回投失败：${error instanceof Error ? error.message : String(error)}`,
         );
+    }
+    case "/memory": {
+      const memory =
+        ctx.memory ?? new Memory(memoryFileFor(activeRoomId(ctx)));
+      const trimmed = arg.trim();
+if (trimmed === "" || trimmed === "list") {
+        const rendered = memory.render();
+        return rendered === ""
+          ? "共享记忆：还没有条目（/memory add 文本）"
+          : `共享记忆：${rendered}`;
+      }
+      const space = trimmed.indexOf(" ");
+      const verb = space === -1 ? trimmed : trimmed.slice(0, space);
+      const body = space === -1 ? "" : trimmed.slice(space + 1).trim();
+      if (verb === "add") {
+        if (body === "") return "用法：/memory add 要沉淀的结论";
+        const author =
+          ctx.hub.cfg.members.find((m) => m.type === "human")?.name ?? "you";
+        memory.add(author, body);
+        return `已记入共享记忆（${memory.all().length} 条）`;
+      }
+      if (verb === "search") {
+        if (body === "") return "用法：/memory search 关键词";
+        const hits = memory.search(body);
+        if (hits.length === 0) return `共享记忆里没有匹配：${body}`;
+        return hits.map((n) => `- ${n.text} —— ${n.from}`).join("\n");
+      }
+      return "用法：/memory [add 文本 | search 关键词 | list]";
     }
     case "/model": {
       const tokens = arg === "" ? [] : arg.split(/\s+/);

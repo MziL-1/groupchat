@@ -1,47 +1,56 @@
 import { describe, expect, it } from "vitest";
 import { RoundBudget } from "../src/rounds";
 
-describe("RoundBudget", () => {
-  it("max=5: five charges succeed, the sixth is refused with used capped at 5", () => {
+describe("RoundBudget (advisory cap — never blocks delivery)", () => {
+  it("keeps charging past max and reports the soft-cap crossing once per round", () => {
     const budget = new RoundBudget(5);
     budget.openRound();
 
-    for (let i = 0; i < 5; i++) {
+    for (let i = 0; i < 4; i++) {
       expect(budget.charge()).toBe(true);
+      expect(budget.consumedSoftCap()).toBe(false);
     }
-    expect(budget.charge()).toBe(false);
-    expect(budget.state().used).toBe(5);
+    expect(budget.consumedSoftCap()).toBe(false); // 4 < 5
+
+    budget.charge(); // 5th reaches the cap
+    expect(budget.consumedSoftCap()).toBe(true);
+    expect(budget.consumedSoftCap()).toBe(false); // warned only once
+
+    expect(budget.charge()).toBe(true); // 6th still delivered
+    expect(budget.state().used).toBe(6);
+    expect(budget.consumedSoftCap()).toBe(false);
   });
 
-  it("re-opening after exhaustion resets used to 0 and grants a fresh budget", () => {
+  it("opening a new round resets used and clears the warning flag", () => {
     const budget = new RoundBudget(5);
     budget.openRound();
     for (let i = 0; i < 5; i++) budget.charge();
-    expect(budget.charge()).toBe(false);
+    expect(budget.consumedSoftCap()).toBe(true);
 
     budget.openRound();
 
     expect(budget.state().used).toBe(0);
     expect(budget.charge()).toBe(true);
+    expect(budget.consumedSoftCap()).toBe(false);
   });
 
-  it("refuses charges before any round is opened (no human broadcast, no round)", () => {
+  it("stays inactive until a round is opened, and count-before-open is allowed", () => {
     const budget = new RoundBudget(5);
 
-    expect(budget.charge()).toBe(false);
     expect(budget.state()).toEqual({ active: false, used: 0, max: 5 });
+    expect(budget.charge()).toBe(true); // advisory: nothing is refused
+    expect(budget.state().used).toBe(1);
   });
 
-  it("reports active only while the budget accepts charges", () => {
+  it("stays active past the cap — the round is open, delivery continues", () => {
     const budget = new RoundBudget(5);
-    expect(budget.state().active).toBe(false); // nothing opened yet
+    expect(budget.state().active).toBe(false);
 
     budget.openRound();
     expect(budget.state().active).toBe(true);
 
-    for (let i = 0; i < 5; i++) budget.charge();
-    expect(budget.state().active).toBe(false); // exhausted: charge() would refuse
-    expect(budget.state()).toEqual({ active: false, used: 5, max: 5 });
+    for (let i = 0; i < 7; i++) budget.charge();
+    expect(budget.state()).toEqual({ active: true, used: 7, max: 5 });
 
     budget.openRound();
     expect(budget.state().active).toBe(true);

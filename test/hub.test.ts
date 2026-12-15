@@ -202,7 +202,7 @@ describe("Hub.agentReply", () => {
     });
   });
 
-  it("refuses the 6th addressed delivery with the ⏸ notice; a new humanSay restores the round", () => {
+  it("crosses maxTurns with a one-time advisory notice instead of refusing; a new humanSay resets the count", () => {
     const { hub, fakes } = makeHub(cfg([A, B], 5));
     hub.humanSay("开工");
     fakes.get("b")!.deliveries.length = 0;
@@ -212,18 +212,25 @@ describe("Hub.agentReply", () => {
 
     fakes.get("a")!.reply("a", "@b 第6轮");
 
-    expect(fakes.get("b")!.deliveries).toHaveLength(5); // 6th refused
-    expect(hub.notice.map((n) => n.text)).toContain(
-      "⏸ 轮次用完，等你发言",
-    );
-    expect(hub.budget.state()).toEqual({ active: false, used: 5, max: 5 });
+    expect(fakes.get("b")!.deliveries).toHaveLength(6); // no longer refused
+    expect(
+      hub.notice.filter((n) => n.text.includes("超过参考上限")),
+    ).toHaveLength(1); // advised once per round
+    expect(hub.notice.some((n) => n.text.includes("轮次用完"))).toBe(false);
+    expect(hub.budget.state()).toEqual({ active: true, used: 6, max: 5 });
+
+    fakes.get("a")!.reply("a", "@b 第7轮");
+    expect(
+      hub.notice.filter((n) => n.text.includes("超过参考上限")),
+    ).toHaveLength(1); // not repeated
 
     fakes.get("b")!.deliveries.length = 0;
-    hub.humanSay("继续"); // re-opens the round (and broadcasts again)
+    hub.humanSay("继续"); // resets the round count
     expect(fakes.get("b")!.deliveries).toHaveLength(1);
+    expect(hub.budget.state()).toEqual({ active: true, used: 0, max: 5 });
     fakes.get("a")!.reply("a", "@b 又来了");
 
-    expect(fakes.get("b")!.deliveries).toHaveLength(2); // delivery resumed
+    expect(fakes.get("b")!.deliveries).toHaveLength(2);
     expect(hub.budget.state()).toEqual({ active: true, used: 1, max: 5 });
   });
 });
@@ -235,7 +242,7 @@ describe("Hub steer", () => {
 
     // exhaust the live round first: a real openRound() would reset it
     for (let i = 0; i < 5; i++) fakes.get("a")!.reply("a", `@b 第${i}轮`);
-    expect(hub.budget.state()).toEqual({ active: false, used: 5, max: 5 });
+    expect(hub.budget.state()).toEqual({ active: true, used: 5, max: 5 });
     fakes.get("a")!.deliveries.length = 0;
     fakes.get("b")!.deliveries.length = 0;
 
@@ -245,7 +252,7 @@ describe("Hub steer", () => {
     expect(fakes.get("b")!.deliveries[0]!.mode).toBe("steer");
     expect(fakes.get("a")!.deliveries).toHaveLength(0);
     // steer neither re-opened (used would reset to 0) nor charged (used would be 6)
-    expect(hub.budget.state()).toEqual({ active: false, used: 5, max: 5 });
+    expect(hub.budget.state()).toEqual({ active: true, used: 5, max: 5 });
     expect(history.all().at(-1)).toMatchObject({
       from: "you",
       to: ["b"],

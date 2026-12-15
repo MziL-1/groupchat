@@ -5,9 +5,6 @@ import type { GroupMessage, History } from "./history.js";
 import { RoundBudget } from "./rounds.js";
 import type { GroupConfig, Member, ModelRef } from "./types.js";
 
-/** Exact notice pushed when the round budget refuses a delivery. */
-const EXHAUSTED_NOTICE = "⏸ 轮次用完，等你发言";
-
 /** Notices are ephemeral — only the tail of this many entries is kept. */
 const NOTICE_CAP = 500;
 
@@ -211,9 +208,15 @@ export class Hub {
       return;
     }
     if (targets.length === 0) return;
-    if (!this.budget.charge()) {
-      this.notice.push({ level: "warn", text: EXHAUSTED_NOTICE });
-      return;
+    // Advisory cap only: delivery always proceeds (the old hard stop refused
+    // until a human spoke, which froze autonomous runs).
+    this.budget.charge();
+    if (this.budget.consumedSoftCap()) {
+      const { used, max } = this.budget.state();
+      this.notice.push({
+        level: "warn",
+        text: `⚠ 本轮已用 ${used} 轮，超过参考上限 ${max}——继续放行（不再等你发言）`,
+      });
     }
     this.deliver(memberName, targets, "queue");
   }
