@@ -1,6 +1,7 @@
 node_modules
 dist
-group-history.jsonl
+group-history*.jsonl
+public/app.js
 group.json
 .env
 .env.local

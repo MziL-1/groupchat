@@ -7,10 +7,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { GroupAdapter } from "../src/adapters/adapter";
 import { History } from "../src/history";
 import { Hub } from "../src/hub";
-import { App } from "../src/panel/app";
-import { handleCommand } from "../src/panel/commands";
+import { Root } from "../src/panel/app";
+import type { PanelEnv } from "../src/rooms";
+import { handleCommand }from "../src/panel/commands";
 import { RoundBudget } from "../src/rounds";
-import type { GroupConfig, Member, ModelRef } from "../src/types";
+import { DEFAULT_ROOM_ID } from "../src/types";
+import type { GroupConfig, Member, ModelRef } from"../src/types";
 
 // ink 只有在色彩启用时才输出样式码（测试环境默认无 TTY → 无 ANSI）；
 // 强制色彩让“高亮”断言可执行（@you 行会带 bold 标记码）。
@@ -100,12 +102,36 @@ function seed(text: string, kind: "human" | "agent" = "human", from = "you"): vo
 
 const ctx = () => ({ hub, configPath, history });
 
-async function openPanel(): Promise<Panel> {
+/**
+ * Wrap a hub + history in thepanel's environment.
+ *
+ * The panel is now room-aware: `<App>` renders inside `<Root>`, which
+ * owns the room set.Tests hand it a single room so every existing
+ * assertion keeps talking to the same hub italways did.
+ */
+function envFor(target: Hub, targetHistory: History): PanelEnv {
+  return {
+    runtimes: [
+      { id: DEFAULT_ROOM_ID, name: "默认", hub: target, history: targetHistory },
+    ],
+    initialRoomId: DEFAULT_ROOM_ID,
+    configPath,
+    createRuntime: () => {
+      throw new Error("tests never create rooms");
+    },
+    publishConfig: () => {},
+    stopAll: () => {
+      void target.stopAll();
+    },
+  };
+}
+
+async function openPanel(): Promise<Panel>{
   const panel = render(
-    createElement(App, { hub, configPath, history }),
+    createElement(Root, { env: envFor(hub, history) }),
   ) as unknown as Panel;
   await settle();
-  return panel;
+return panel;
 }
 
 async function typeLine(panel: Panel, text: string): Promise<void> {
@@ -209,9 +235,9 @@ describe("handleCommand", () => {
   it("reloads config from disk for /reload", () => {
     const next = makeCfg([YOU, CODEX, { name: "carol", type: "opencode" }]);
     writeFileSync(configPath, JSON.stringify(next), "utf8");
-    const out = handleCommand("/reload", ctx());
-    expect(out).toBe("已重载 3 名成员");
-    expect(hub.cfg.members).toHaveLength(3);
+        const out = handleCommand("/reload", ctx());
+    expect(out).toBe("已重载 1 个群聊 · 3 名成员");
+expect(hub.cfg.members).toHaveLength(3);
   });
 
   it("reports a config error instead of throwing for /reload", () => {
@@ -389,9 +415,9 @@ describe("panel", () => {
       { name: "boss", type: "human" },
       CODEX,
     ]);
-    const bossHub = new Hub(bossCfg, {}, history, new RoundBudget(5));
+        const bossHub = new Hub(bossCfg, {}, history, new RoundBudget(5));
     const panel = render(
-      createElement(App, { hub: bossHub, configPath, history }),
+      createElement(Root, { env: envFor(bossHub, history) }),
     ) as unknown as Panel;
     await settle();
     const frame = panel.lastFrame() ?? "";

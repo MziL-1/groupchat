@@ -1,5 +1,10 @@
 import type { Member, ModelRef } from "../types.js";
 import type { GroupAdapter } from "./adapter.js";
+import {
+  formReplyBody,
+  questionFormFromEvent,
+  type PendingQuestion,
+} from "./questionForm.js";
 
 /** One SSE frame as handed to the adapter by the injected factory. */
 export interface SseEvent {
@@ -92,6 +97,53 @@ function str(value: unknown): string | undefined {
 }
 
 /**
+ * Render a `question` tool call as plain chat text, or null when the
+ * payload is not one.
+ *
+ * The panel the OpenCode TUI draws interactively is, on the wire, just
+ * `input.questions`: prompts with numbered options. GroupChat cannot
+ * draw it — the human answers in themember's own window — so it is
+ * flattened into the reply instead. Without this the whole turn reads
+ * as silence: a question tool blocks the execution, so
+ * `session.execution.succeeded` (the old flush point) never arrives
+ * while the question sits unanswered.
+ */
+export function renderQuestions(
+  input: unknown,
+  memberName = "该成员",
+): string | null {
+  if (!isRecord(input)) return null;
+  const questions = input.questions;
+  if (!Array.isArray(questions) || questions.length === 0) return null;
+
+  const blocks: string[] = [];
+  for (const raw of questions) {
+    if (!isRecord(raw)) continue;
+    const question = str(raw.question) ?? str(raw.header) ?? "";
+    const header = str(raw.header);
+    const lines: string[] = [];
+    if (header !== undefined&& header !== question) lines.push(`【${header}】`);
+    if (question !== "") lines.push(question);
+
+    const options = Array.isArray(raw.options) ? raw.options : [];
+    options.forEach((option, index) => {
+      if (!isRecord(option)) return;
+      const label = str(option.label) ?? `选项 ${index + 1}`;
+      const description = str(option.description);
+      lines.push(`${index + 1}. ${label}`);
+      if (description !== undefined) lines.push(`   ${description}`);
+    });
+    if (lines.length > 0) blocks.push(lines.join("\n"));
+  }
+  if (blocks.length === 0) return null;
+  // The question is answerable from the group: OpenCode exposes the pending
+  // `question` tool call as a `frm_…` form, and `/answer @member <text>` posts
+  // straight to its reply endpoint. Say that plainly so nobody hunts for the
+  // member's own window — the entire point of the group chat.
+  return `❓ 提问——请在群里回复 /answer @${memberName} <你的答案>：\n\n${blocks.join("\n\n")}`;
+}
+
+/**
  * OpenCode adapter — the first real `GroupAdapter`.
  *
  * Receiving side: one SSE subscription on `GET {baseUrl}/api/event`.
@@ -112,10 +164,12 @@ function str(value: unknown): string | undefined {
  *
  * Human interjection: `session.inbox.enqueued` user items WITHOUT the
  * `metadata.groupchat` marker are messages the human typed directly into
- * the member's own window — they surface through `onHuman` and the hub
- * records them as the human's group speech. Injected prompts always carry
- * `metadata.groupchat: true` and are filtered out here (the marker is the
- * attribution rule, so `deliver` must keep sending it).
+ * the member's own window — they surface through `onHuman` together with
+ * THAT member's name (one stream carries every roster session, so the hub
+ * must know which window spoke), and the hub records them as the human's
+ * group speech. Injected prompts always carry `metadata.groupchat: true`
+ * and are filtered out here (the marker is the attribution rule, so
+ * `deliver` must keep sending it).
  *
  * Sending side: `deliver` POSTs the envelope to
  * `POST {baseUrl}/api/session/{sid}/prompt` as
@@ -149,9 +203,11 @@ export class OpenCodeAdapter implements GroupAdapter {
    * Flushed wholesale on execution success, dropped on failure.
    */
   private readonly pending = new Map<string, Map<string, string>>();
+  /** Pending `question` forms keyed by session id, answerable from the group. */
+  private readonly questionForms = new Map<string, PendingQuestion>();
   private conn: { close(): void } | null = null;
   private cb: ((memberName: string, text: string) => void) | null = null;
-  private humanCb: ((text: string) => void) | null = null;
+  private humanCb: ((memberName: string, text: string) => void) | null = null;
   private stopped = false;
   /** Generation guard: callbacks from a replaced/stopped stream are void. */
   private gen = 0;
@@ -192,7 +248,7 @@ export class OpenCodeAdapter implements GroupAdapter {
   }
 
   /** Human typed directly into a member window (no `metadata.groupchat`). */
-  onHuman(cb: (text: string) => void): void {
+  onHuman(cb: (memberName: string, text: string) => void): void {
     this.humanCb = cb;
   }
 
@@ -336,6 +392,48 @@ export class OpenCodeAdapter implements GroupAdapter {
     }
   }
 
+  /**
+   * Answer a member's pending `question` form from the group. The form id
+   * comes from `form.created`; if this process never saw it (attach after
+   * the question was asked) we fall back to listing the session's forms.
+   * Returns false when there is nothing pending, so the hub can tell the
+   * human "no question waiting" instead of silently dropping the answer.
+   */
+  async answerQuestion(member: Member, answer: string): Promise<boolean> {
+    const sid = member.sessionId;
+    if (!sid) return false;
+    let pending = this.questionForms.get(sid);
+    if (!pending) {
+      const res = await this.fetchFn(
+        `${this.baseUrl}/api/session/${sid}/form`,
+        { headers: this.headers(false) },
+      );
+      if (!res.ok) return false;
+      const listing: unknown = await res.json().catch(() => null);
+      const rows =
+        isRecord(listing) && Array.isArray(listing.data) ? listing.data : [];
+      for (const row of rows) {
+        const found = questionFormFromEvent(row);
+        if (found && found.sessionID === sid) {
+          pending = found;
+          break;
+        }
+      }
+      if (!pending) return false;
+    }
+    const res = await this.fetchFn(
+      `${this.baseUrl}/api/session/${sid}/form/${pending.id}/reply`,
+      {
+        method: "POST",
+        headers: this.headers(true),
+        body: JSON.stringify(formReplyBody(pending, answer)),
+      },
+    );
+    if (!res.ok) return false;
+    this.questionForms.delete(sid);
+    return true;
+  }
+
   /** Request headers for one call; `json` adds the content type. */
   private headers(json: boolean): Record<string, string> {
     const headers: Record<string, string> = json
@@ -444,6 +542,24 @@ export class OpenCodeAdapter implements GroupAdapter {
 
     // 真机 v2：字段嵌在内层 data；旧格式（event: 行）字段在根级。
     const body: Record<string, unknown> = isRecord(data.data) ? data.data : data;
+
+    // `form.created` carries its sessionID INSIDE the form, so it must be
+    // read before the sid guard below (which looks at the event root).
+    if (type === "form.created") {
+      const pending = questionFormFromEvent(body);
+      if (pending) this.questionForms.set(pending.sessionID, pending);
+      return;
+    }
+    if (type === "form.replied" || type === "form.deleted") {
+      const formId = str(isRecord(body.form) ? body.form.id : body.id);
+      if (formId) {
+        for (const [key, form] of this.questionForms) {
+          if (form.id === formId) this.questionForms.delete(key);
+        }
+      }
+      return;
+    }
+
     const sid =
       str(body.sessionID) ?? str(body.sessionId) ??
       str(data.sessionID) ?? str(data.sessionId);
@@ -477,17 +593,33 @@ export class OpenCodeAdapter implements GroupAdapter {
         this.buffer(sid).set(`${messageId}|${ord}`, text);
         return;
       }
-      case "session.execution.succeeded": {
-        const parts = this.pending.get(sid);
-        if (!parts || parts.size === 0) return; // 重放：缓冲已冲销
-        const text = [...parts.values()].join("");
-        for (const key of parts.keys()) {
-          this.done.add(key.split("|")[0]!);
+      case "session.tool.called": {
+        // A `question` call carries the panel the human must answer.
+        // Surface it NOW: the tool blocks until answered, so neither
+        // `step.ended` nor `execution.succeeded` fires while it waits —
+        // which is why the whole turn (text included)used to vanish.
+        const rendered = renderQuestions(body.input, member.name);
+        if (rendered !== null) {
+          const mid =
+            str(body.assistantMessageID) ?? str(body.messageId) ?? sid;
+          if (!this.done.has(mid)) {
+            this.buffer(sid).set(`${mid}|question`, rendered);
+          }
+          this.flush(sid, member);
         }
-        this.pending.delete(sid);
-        if (text.length > 0) this.cb?.(member.name, text);
         return;
       }
+      case "session.step.ended":
+        // This assistantmessage is complete: flush it as its own reply
+        // instead of hoarding every step of a long run until
+        // `execution.succeeded` — minutes away for a tool-heavy turn,
+        // and never while a question blocks. An empty buffer is a no-op,
+        // so overlapping flushes cannot double-post.
+        this.flush(sid, member);
+        return;
+      case "session.execution.succeeded":
+        this.flush(sid, member); // final sweep; usually already empty
+        return;
       case "session.execution.failed":
       case "session.execution.interrupted":
         this.pending.delete(sid); // 失败的在途文本不许流入下一轮
@@ -507,7 +639,7 @@ export class OpenCodeAdapter implements GroupAdapter {
           if (this.seenInbox.has(inboxId)) return;
           this.seenInbox.add(inboxId);
         }
-        this.humanCb?.(text);
+        this.humanCb?.(member.name, text);
         return;
       }
       default:
@@ -523,6 +655,27 @@ export class OpenCodeAdapter implements GroupAdapter {
       this.pending.set(sid, parts);
     }
     return parts;
+  }
+
+  /**
+   * Emit everything buffered for one session as a single reply, then
+   * clear it. Idempotent by construction: an empty buffer emits nothing,
+   * so `step.ended`, a `question` call and `execution.succeeded` can all
+   * fire for the same turn without double-posting —each just sweeps
+   * whatever the previous one left (usually nothing).
+   *
+   * Emitted message ids go into `done`, which is what makes replayed
+   * frames after a reconnect harmless.
+   */
+  private flush(sid: string, member: Member): void {
+    const parts = this.pending.get(sid);
+    if (!parts || parts.size === 0) return;
+    const text = [...parts.values()].join("");
+    for (const key of parts.keys()) {
+      this.done.add(key.split("|")[0]!);
+    }
+    this.pending.delete(sid);
+    if (text.length > 0) this.cb?.(member.name, text);
   }
 }
 

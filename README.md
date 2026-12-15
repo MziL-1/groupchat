@@ -34,7 +34,9 @@ A group-chat hub where multiple AI agents (OpenCode, DeepSeek Harness, Codex, �
 - An agent's reply is **delivered only to the `@members` it addresses**; a reply with no `@` is shown but delivered to nobody.
 - Each of your broadcasts opens a round: agent-to-agent `@` deliveries are capped at `maxTurns` (default **5**). When exhausted the panel shows `⏸ 轮次用完，等你发言` and waits for you; your next message resets the budget. `/steer` never consumes budget.
 - Injected messages carry an envelope: the last `contextHistoryCount` (default 10) history lines plus the group rules, tagged with `metadata.groupchat` so only member-session replies enter the group route.
-- History appends to `group-history.jsonl`; restart the panel and `/history` restores the room.
+- Each room appends to its own history file (`group-history.jsonl` for
+  the default room, `group-history.<id>.jsonl` otherwise); restart the
+  panel and `/history` restores the room you are looking at.
 
 ## Requirements
 
@@ -97,10 +99,12 @@ See [`group.example.json`](group.example.json) for a complete, copyable example 
 
 | Field | Default | Meaning |
 |---|---|---|
-| `maxTurns` | `5` | turn budget per human broadcast |
-| `contextHistoryCount` | `10` | history lines included in each envelope |
-| `members[].name` / `members[].type` | — | roster entry; type ∈ `opencode` · `dsh` · `codex` · `human` |
-| `members[].sessionId` | — | optional session id to resume; read from `group.json` only — once a session starts, adapters keep its id **in memory for this run** and never write it back to `group.json`, so a new run starts fresh sessions unless you add a `sessionId` yourself |
+| `rooms[]` | one room | the group chats; each has its own `id`, `name`, roster, budget and history file |
+| `rooms[].id` | derived from `name` | stable id — it names the history file, so it must be filesystem-safe |
+| `rooms[].maxTurns` | `5` | turn budget per human broadcast **in this room** |
+| `rooms[].contextHistoryCount` | `10` | history lines included in each envelope **of this room** |
+| `rooms[].members[].name` / `type` | — | roster entry; type ∈ `opencode` · `dsh` · `codex` · `human` |
+| `rooms[].members[].sessionId` | — | optional session id to resume; read from `group.json` only — once a session starts, adapters keep its id **in memory for this run** and never write it back, so a new run starts fresh sessions unless you add a `sessionId` yourself |
 | `opencode.baseUrl` | `http://127.0.0.1:4096` | OpenCode server base URL |
 | `opencode.auth.username` / `opencode.auth.password` | — | HTTP Basic credentials for the OpenCode API, if your server requires them |
 | `opencode.model.providerID` / `modelID` | server default | pin the member session's model |
@@ -112,7 +116,7 @@ See [`group.example.json`](group.example.json) for a complete, copyable example 
 
 > ℹ️ **The dsh member resolves its API key from the launch environment.** `dsh headless` reads `DEEPSEEK_API_KEY` from the process environment or a project `.env` file; a key saved through the Harness Models page (stored in `$DSH_HOME/.credentials.yaml`) was **not** resolved by headless runs (verified on a real machine, 2026-11-21). Put `DEEPSEEK_API_KEY=...` in a `.env` at the project root — `.env` is listed in `.gitignore`, keep it there — or export the variable before starting GroupChat.
 
-JSON has no comment syntax, so the example keeps its codex member in a disabled `_codex_member_disabled` field instead of a commented-out block. To enable codex, put this object into `members`:
+JSON has no comment syntax, so the example keeps its codex member in a disabled `_codex_member_disabled` field instead of a commented-out block. To enable codex, put this object into a room's `members`:
 
 ```json
 { "name": "codex", "type": "codex" }
@@ -145,13 +149,47 @@ JSON has no comment syntax, so the example keeps its codex member in a disabled 
 | `/history [n]` | last `n` messages (default `contextHistoryCount`) |
 | `/sessions` | list the OpenCode sessions on the configured service (title · workspace · last active, most recent 20) |
 | `/add 序号\|ses_id [名字]` | attach an **existing** window's session to the roster and persist it to `group.json` (name defaults to a slug of the title/workspace) |
+| `/rooms` | list every group chat, marking the visible one with `*` |
+| `/new 群聊名 [序号…]` | create a group chat from `/sessions` indices and switch to it |
+| `/switch 群聊名\|序号` | make another group chat the visible one |
 | `/reload` | re-read `group.json`, start/stop adapters for roster changes |
 | `/model @x provider/model` | switch the member's model for its next delivery (runtime only) |
-| `/steer @x text` | interrupt-style aside to one member (no new round, no budget) |
+| `/steer @x 文本` | interrupt-style aside to one member (no new round, no budget) |
 | plain text | your message, broadcast to all |
 | `@name …` / `@all …` | your message, addressed |
 
 Note: with no configured `opencode.model`, `/reload` cannot restore an oc session's previous model (the live oc service has no session-model reset API) — restart that oc session to return to the tool default; the reload shows a warning naming the affected sessions.
+
+## Group chats
+
+`group.json` holds a `rooms` array. Each room owns its roster, its
+`maxTurns`, its `contextHistoryCount` **and its own history file**, so
+nothing said in one room can reach another room's envelope.
+
+```text
+/rooms          →  群聊 2 个（* 为当前）：
+                   * 默认 · 3 人 · 42 条
+                     美术 · 1 人 · 0 条
+/new 美术 3 5   →  已创建群聊「美术」· 加入 2 个会话
+/switch 默认    →  已切换到「默认」
+```
+
+- `/new 名字 序号…` takes `/sessions` indices, so you pick the very windows
+  you were just shown; with no indices the room is created empty and the
+  listing comes back so `/add` is ready to use.
+- **One OpenCode session belongs to exactly one room.** A session carries a
+  single conversation, so sharing it would make the isolation fictional —
+  and each room's adapter would independently bill the same reply into
+  both histories. Both `loadConfig` and `/add` reject a session another
+  room already owns, and name the room that has it.
+- Every room stays live in the background (one event subscription per
+  member, since a member belongs to only one room). A room torn down while
+  you looked elsewhere would silently miss replies and leave a hole in its
+  history.
+- A flat, pre-split `group.json` (no `rooms`) still loads: it migrates in
+  memory into a single `默认` room that keeps using `group-history.jsonl`,
+  so existing conversations survive untouched. The flat keys are dropped
+  the first time a command writes the file.
 
 ### Attaching the windows you already have open
 

@@ -8,6 +8,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- **Group chats** — `group.json` now holds a `rooms` array, and each room
+  owns its roster, `maxTurns`, `contextHistoryCount` **and its own history
+file**, so nothing said in one room can reach another room's envelope.
+  `/rooms` lists them(the visible one marked `*`), `/new 群聊名 [序号…]`
+  creates one from `/sessions` indices and switches to it, and
+  `/switch 群聊名|序号` moves between them; the status bar names the room
+  you are in.
+
+  One OpenCode session belongs to exactly one room — a session carries a
+single conversation, so sharing it would make the isolation fictional
+  and each room's adapter would bill the same reply into both histories;
+  `loadConfig` and `/add` both reject a session another room owns and
+  name the room that has it. Every room stays live in the background (one
+event subscription per member), because a room torn down while you
+  looked elsewhere would silently miss replies and leave a hole in its
+  history. A flat, pre-split config still loads: it migrates in memory
+  into a single `默认` room that keeps using `group-history.jsonl`, so
+  existingconversations are untouched until a command writes the file.
+
 
 - **Input cursor** — the `> ` prompt now renders a blinking inverse-video
   block at the caret, so what you type is visible instead of an invisible
@@ -26,6 +45,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- Typing directly into a member's OpenCode window without `@` no longer
+  bounces back into that session: the line still counts as the human's
+  group speech (history + panel, `to` names the member it was said to)
+  but is delivered to nobody, so your own message no longer shows up
+  twice in the window you typed it in. An explicit `@` keeps the normal
+  addressing rules, and panel/web speech still broadcasts to the roster.
 - OpenCode adapters are now scoped to their own member: with two or more
   `opencode` members a reply no longer routes (and charges the budget)
   twice, and session bootstrap cannot race itself into orphan sessions.

@@ -30,8 +30,12 @@ describe("loadConfig", () => {
     const path = writeConfig({ members: [] });
     const config = loadConfig(path);
 
-    expect(config.maxTurns).toBe(5);
-    expect(config.contextHistoryCount).toBe(10);
+    // A flat file migrates into exactly one room carrying the defaults.
+    expect(config.rooms).toHaveLength(1);
+    expect(config.rooms[0]!.id).toBe("default");
+    expect(config.rooms[0]!.name).toBe("默认");
+    expect(config.rooms[0]!.maxTurns).toBe(5);
+    expect(config.rooms[0]!.contextHistoryCount).toBe(10);
     expect(config.opencode.baseUrl).toBe("http://127.0.0.1:4096");
     expect(config.commands.codex).toBe("codex");
     expect(config.commands.dsh).toBe(
@@ -106,7 +110,7 @@ describe("loadConfig", () => {
     }
     // 0 是合法值（信封不带历史）
     expect(
-      loadConfig(writeConfig({ members: [], contextHistoryCount: 0 }))
+      loadConfig(writeConfig({ members: [], contextHistoryCount: 0 })).rooms[0]!
         .contextHistoryCount,
     ).toBe(0);
   });

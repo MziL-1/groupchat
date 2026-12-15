@@ -2,7 +2,7 @@ import type { GroupAdapter } from "./adapters/adapter.js";
 import { CodexAdapter } from "./adapters/codex.js";
 import { DshAdapter } from "./adapters/dsh.js";
 import { OpenCodeAdapter, type SseFactory } from "./adapters/opencode.js";
-import type { GroupConfig, Member } from "./types.js";
+import type { Member, SharedConfig } from "./types.js";
 
 /**
  * Injection points for the adapter factory: the live config (reads
@@ -12,8 +12,9 @@ import type { GroupConfig, Member } from "./types.js";
  * real `fetch` plus the default SSE stream parser).
  */
 export interface AdapterFactoryHooks {
-  config(): GroupConfig;
-  notice(text: string): void;
+  /** Service + CLI settings, shared by every room. */
+  config(): SharedConfig;
+  notice(text:string): void;
   fetchFn?: typeof fetch;
   sse?: SseFactory;
 }
@@ -35,7 +36,7 @@ export function adapterFor(
   member: Member,
   hooks: AdapterFactoryHooks,
 ): GroupAdapter | null {
-  const liveCfg: GroupConfig = hooks.config();
+    const liveCfg: SharedConfig = hooks.config();
   const onNotice = (text: string): void => hooks.notice(text);
   switch (member.type) {
     case "codex":

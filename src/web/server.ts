@@ -1,0 +1,434 @@
+import {
+  createServer,
+  type IncomingMessage,
+  type ServerResponse,
+} from "node:http";
+import { readFile } from "node:fs/promises";
+import { extname, join, normalize,sep } from "node:path";
+import { fileURLToPath } from "node:url";
+import { basicAuthHeader } from "../adapters/opencode.js";
+import { roomView } from "../config.js";
+import type{ GroupMessage } from "../history.js";
+import {
+  listOpenCodeSessions,
+  type SessionCache,
+  type SessionInfo,
+} from "../opencodeSessions.js";
+import {
+  createRoomNav,
+  type PanelEnv,
+  type RoomInfo,
+  type RoomRuntime,
+} from "../rooms.js";
+import type { AppConfig, Member } from "../types.js";
+import { handleCommand, type CommandContext } from "../panel/commands.js";
+
+/** Static assets live next to `src/` and `dist/` — two levels up from either. */
+const PUBLIC_DIR = fileURLToPath(new URL("../../public/", import.meta.url));
+
+const MIME: Record<string, string> = {
+  ".html": "text/html; charset=utf-8",
+  ".js": "text/javascript; charset=utf-8",
+  ".css": "text/css; charset=utf-8",
+  ".json":"application/json; charset=utf-8",
+  ".svg":"image/svg+xml",
+};
+
+/** How often the server drainshistory + notices into the SSE streams. */
+const TICK_MS = 100;
+
+export interface WebServerOptions {
+  env: PanelEnv;
+  port: number;
+  /** Defaults to loopback. Anything wider exposes your agents to the LAN. */
+  host?: string;
+}
+
+export interface WebServer {
+  url: string;
+  close(): Promise<void>;
+}
+
+/** One room as `/api/state` reports it — no adapters, justidentity and size. */
+function roomInfo(runtime: RoomRuntime): RoomInfo {
+  return {
+    id: runtime.id,
+    name: runtime.name,
+members: runtime.hub.cfg.members.length,
+    messages: runtime.history.all().length,
+  };
+}
+
+/** The roster as the member cards render it. */
+function memberInfo(
+  member: Member,
+  runtime: RoomRuntime,
+  titles: Map<string, SessionInfo>,
+) {
+  const session = member.sessionId ? titles.get(member.sessionId) : undefined;
+  return {
+    name: member.name,
+    type: member.type,
+    sessionId: member.sessionId ?? null,
+    // The window's own name — what the picker showed when it was
+    // attached — so "AI" can be told apart from "W" without guessing.
+    sessionTitle: session?.title || null,
+    sessionDir: session?.directory || null,
+    model: runtime.hub.modelOf(member.name),
+  };
+}
+
+function sendJson(res: ServerResponse, status: number, body: unknown): void {
+  const text = JSON.stringify(body);
+  res.writeHead(status, {
+    "content-type": "application/json; charset=utf-8",
+    "content-length": Buffer.byteLength(text),
+  });
+  res.end(text);
+}
+
+async function readBody(req: import("node:http").IncomingMessage): Promise<unknown>{
+  const chunks: Buffer[] = [];
+  let size = 0;
+  for await (const chunk of req) {
+    size += (chunk as Buffer).length;
+    // A body this large is not a chat message; refuse rather than buffer it.
+    if (size > 1024 * 1024) throw new Error("body too large");
+    chunks.push(chunk as Buffer);
+  }
+  if (chunks.length === 0) return {};
+  try {
+    return JSON.parse(Buffer.concat(chunks).toString("utf8"));
+  } catch {
+    throw new Error("invalid JSON body");
+  }
+}
+
+function text(body: unknown, field: string): string {
+  const value= isRecord(body) ? body[field] : undefined;
+  if (typeof value !== "string" || value.trim() ==="") {
+    throw new Error(`missing "${field}"`);
+  }
+  return value;
+}
+
+function isRecord(value: unknown): value is Record<string, unknown>{
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+/**
+ * Start the HTTP + SSE front end.
+ *
+ * One poller drives every connected browser: it walks the rooms, compares
+ * each against a per-room cursor and broadcasts only the delta. Cursors
+ * start at "whatever exists right now", because the client fetches history
+ * over REST anyway — broadcasting it again would duplicate every row (the
+ * client alsode-dupes by message id, so the two paths cannot double-draw).
+ */
+export function startWebServer(
+  opts: WebServerOptions,
+): Promise<WebServer>{
+  const { env, port, host = "127.0.0.1" } = opts;
+
+  /** Shared by every request: `/add 序号` and `/new 序号` index this. */
+  const sessions: SessionCache = { list: [] };
+  /**
+   * id → the window's own name, for the member cards.
+   *
+   * Kept separate from `sessions.list`: that list's ORDER is what
+   * `/add 序号` resolves against (the order the human last read it), so a
+   * background refresh done purely for display must never re-sort it.
+   * This map is only ever merged into.
+   */
+  const titles = new Map<string, SessionInfo>();
+  let titledAt = 0;
+
+  /**
+   * Resolve members' session ids to their window titles.
+   *
+   * Runs on every room fetch, so itis throttled: once a title is known it
+   * is never re-fetched, and an id theservice no longer lists (or a dead
+   * service) retries at most every 10s. A failed lookup degrades to a card
+   * with no title — it never stalls the response or hammers upstream.
+   */
+  async function ensureTitles(ids: string[]): Promise<void> {
+    const missing = ids.filter((id) => !titles.has(id));
+if (missing.length === 0) return;
+    const now = Date.now();
+    if (now - titledAt < 10_000) return;
+    titledAt = now;
+    try {
+      const list = await listOpenCodeSessions(
+        roomView(asAppConfig(), env.runtimes[0]!.id),
+        fetch,
+      );
+      for (const session of list) titles.set(session.id, session);
+    } catch {
+      /* no title beats a stalled page */
+    }
+  }
+  const clients = new Set<ServerResponse>();
+  const cursors = new Map<string, { messages: number; notices: number }>();
+  let signature = "";
+
+  const broadcast = (payload: unknown): void => {
+    const line = `data: ${JSON.stringify(payload)}\n\n`;
+    for (const res of clients) res.write(line);
+  };
+
+  const room = (id: string): RoomRuntime | undefined =>
+    env.runtimes.find((r) => r.id === id);
+
+  /**
+   * Build the command context for one room. `switchedTo` starts as the
+   * room in the URL and only `/switch` / `/new` / a`/reload` that drops
+   * it can move it — the response echoes it back so the browser knows
+   * which room to displaynext.
+   */
+  const contextFor = (runtime: RoomRuntime): {
+    ctx: CommandContext;
+    switched: () => string;
+  } => {
+    let switchedTo = runtime.id;
+    const ctx: CommandContext = {
+      hub: runtime.hub,
+      configPath: env.configPath,
+      history: runtime.history,
+      sessions,
+      roomNav: createRoomNav(env, () => switchedTo, (id) => {
+        switchedTo = id;
+      }),
+    };
+    return { ctx, switched: () => switchedTo };
+  };
+
+  const tick = (): void => {
+    // A room added sincethe last tick starts its cursor where it is now:
+    // its history arrives over REST, notas a broadcast flood.
+    for (const runtime of env.runtimes) {
+      if (cursors.has(runtime.id)) continue;
+      cursors.set(runtime.id, {
+        messages: runtime.history.all().length,
+        notices: runtime.hub.noticeEnd,
+      });
+    }
+
+    for (const runtime of env.runtimes) {
+      const cursor = cursors.get(runtime.id)!;
+      const messages = runtime.history.all();
+      const notices = runtime.hub.noticesAfter(cursor.notices);
+      const fresh = messages.slice(cursor.messages);
+      cursor.messages = messages.length;
+      cursor.notices = runtime.hub.noticeEnd;
+
+      if (fresh.length > 0) {
+        broadcast({type: "rows", roomId: runtime.id, rows: fresh });
+      }
+      if (notices.length >0) {
+        broadcast({ type: "notice", roomId: runtime.id, notices });
+      }
+    }
+
+    // Room set or roster changed (`/new`, `/add`, `/reload` from eitherUI).
+    const next = env.runtimes
+      .map((r) => `${r.id}:${r.name}:${r.hub.cfg.members.length}`)
+      .join("|");
+    if (next !== signature) {
+      signature = next;
+      broadcast({ type: "rooms", rooms: env.runtimes.map(roomInfo) });
+    }
+  };
+
+  const timer = setInterval(tick, TICK_MS);
+  timer.unref?.();
+
+  const server = createServer((req, res) => {
+    void route(req, res).catch((error: unknown) => {
+      if (!res.headersSent) {
+        sendJson(res, 500, {
+          error: error instanceof Error ? error.message : String(error),
+        });
+      } else {
+        res.end();
+      }
+    });
+  });
+
+  async function route(
+    req: import("node:http").IncomingMessage,
+    res: ServerResponse,
+  ): Promise<void> {
+    const url = new URL(req.url ?? "/", `http://${host}`);
+    const path = url.pathname;
+
+    if (req.method === "GET" && path === "/api/events") {
+      res.writeHead(200, {
+        "content-type": "text/event-stream",
+        "cache-control": "no-cache",
+        connection: "keep-alive",
+      });
+      res.write(": connected\n\n");
+      clients.add(res);
+      req.on("close", () => clients.delete(res));
+      return;
+    }
+
+    if (req.method ==="GET" && path === "/api/state") {
+      sendJson(res, 200, {
+        rooms: env.runtimes.map(roomInfo),
+        initialRoomId: env.initialRoomId,
+      });
+      return;
+}
+
+    const roomMatch = /^\/api\/room\/([^/]+)(?:\/(message))?$/.exec(path);
+    if (roomMatch) {
+      const target = room(roomMatch[1]!);
+      if (!target) {
+        sendJson(res, 404, { error: `unknown room:${roomMatch[1]}` });
+        return;
+      }
+
+            if (req.method === "GET" &&!roomMatch[2]) {
+        await ensureTitles(
+          target.hub.cfg.members
+            .map((m) => m.sessionId)
+            .filter((id): id is string => typeof id === "string"),
+        );
+        sendJson(res, 200,{
+          id: target.id,
+          name: target.name,
+          members: target.hub.cfg.members.map((m) =>
+            memberInfo(m, target, titles),
+          ),
+          budget: target.hub.budget.state(),
+          messages: target.history.all(),
+        });
+        return;
+      }
+
+      if (req.method === "POST"&& roomMatch[2] === "message") {
+        const body = await readBody(req);
+        const line = text(body, "text");
+        const { ctx, switched } = contextFor(target);
+
+        // Mirrorthe panel exactly: a slash command echoes, plain speech
+        // goes to the huband shows up through the history poll.
+        const result = handleCommand(line, ctx);
+        const echo =
+          result === null
+            ? (ctx.hub.humanSay(line), null)
+            : typeof result === "string"
+              ? result
+              : await result;
+
+        sendJson(res,200, { echo, roomId: switched() });
+        return;
+      }
+    }
+
+    if (req.method === "GET" && path === "/api/sessions") {
+      const list = await listOpenCodeSessions(
+        roomView(asAppConfig(), env.runtimes[0]!.id),
+        fetch,
+      );
+      sessions.list = list;
+      for (const session of list) titles.set(session.id, session);
+      sendJson(res, 200, list);
+      return;
+}
+
+    // Model picker source.Proxied rather than exposed: the browser only
+    // ever talks to us, so the OpenCode credential in `group.json` never
+    // travels to the page.
+    if (req.method === "GET" && path === "/api/models") {
+      const { opencode }= asAppConfig();
+      const upstream = `${opencode.baseUrl.replace(/\/+$/, "")}/api/model`;
+      const headers: Record<string, string> = {};
+      const auth = basicAuthHeader(opencode.auth);
+      if (auth) headers.authorization = auth;
+
+      try {
+        const response = await fetch(upstream, { headers });
+        if (!response.ok) throw new Error(`OpenCode HTTP ${response.status}`);
+        const body = (await response.json()) as { data?: unknown };
+        sendJson(res, 200, Array.isArray(body.data) ? body.data : []);
+      } catch (error) {
+        // A missing service must not take the page down — the composer
+        // falls back to a free-text field when this list is empty.
+        sendJson(res, 502, {
+          error: error instanceof Error ? error.message : String(error),
+        });
+      }
+      return;
+    }
+
+    if (req.method === "GET") {
+      await serveStatic(path, res);
+      return;
+    }
+
+    sendJson(res, 405, { error: `cannot ${req.method} ${path}` });
+  }
+
+  /**
+   * The shared service/command settings only ever live on a room's view,
+   * so anyroom will do — `/api/sessions` needs `opencode.baseUrl` and the
+   * Basic credential, nothing room-specific.
+   */
+  function asAppConfig(): AppConfig {
+    const first = env.runtimes[0]!.hub.cfg;
+    return {
+      rooms: env.runtimes.map((r) => ({
+        id: r.id,
+        name: r.name,
+        maxTurns: r.hub.budget.state().max,
+        contextHistoryCount: r.hub.cfg.contextHistoryCount,
+        members: r.hub.cfg.members,
+      })),
+      opencode: first.opencode,
+      commands: first.commands,
+    };
+  }
+
+  async function serveStatic(path: string, res: ServerResponse):Promise<void> {
+    const rel = path === "/"? "index.html" : decodeURIComponent(path.slice(1));
+    const resolved = normalize(join(PUBLIC_DIR,rel));
+    // Path traversal guard: `normalize` collapses `..`, so anything that
+    // still escapes the public directoryis an attack, not a request.
+    if (!resolved.startsWith(PUBLIC_DIR.endsWith(sep) ? PUBLIC_DIR : PUBLIC_DIR + sep)) {
+      sendJson(res, 403, { error: "forbidden" });
+      return;
+    }
+
+try {
+      const body = await readFile(resolved);
+      res.writeHead(200, {
+        "content-type": MIME[extname(resolved)] ?? "application/octet-stream",
+        "content-length": body.length,
+      });
+      res.end(body);
+    } catch {
+      sendJson(res, 404, { error: `not found: ${rel}` });
+    }
+  }
+
+  return new Promise<WebServer>((resolve, reject) => {
+    server.once("error", reject);
+    server.listen(port, host, () => {
+      const address = server.address();
+      const actual =
+        typeof address === "object"&& address ? address.port : port;
+      resolve({
+        url: `http://${host}:${actual}`,
+        close: () =>
+          new Promise<void>((done) => {
+            clearInterval(timer);
+            for (const res of clients) res.end();
+            clients.clear();
+            server.close(() => done());
+          }),
+      });
+    });
+  });
+}

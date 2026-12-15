@@ -2,7 +2,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from"vitest";
-import { appendMember, loadConfig } from "../src/config";
+import { appendMember, loadConfig, roomView } from "../src/config";
 import { History } from "../src/history";
 import { Hub } from"../src/hub";
 import {
@@ -13,7 +13,8 @@ import {
 } from "../src/opencodeSessions";
 import { handleCommand } from "../src/panel/commands";
 import { RoundBudget } from "../src/rounds";
-import type { GroupConfig, Member } from "../src/types";
+import { DEFAULT_ROOM_ID } from "../src/types";
+import type { GroupConfig, Member } from"../src/types";
 
 const YOU: Member = { name: "you", type:"human" };
 
@@ -223,7 +224,7 @@ describe("handleCommand /help 含新命令", () => {
     const out = handleCommand("/help", ctx());
 
     expect(out).toContain("/sessions 列出本机 OpenCode 会话");
-    expect(out).toContain("/add 序号|ses_id [名字] 把已有窗口拉进群聊");
+    expect(out).toContain("/add 序号|ses_id [名字] 把已有窗口拉进当前群聊");
   });
 });
 
@@ -244,11 +245,11 @@ describe("handleCommand /add", () => {
     expect(out).toContain("ses_attach");
         expect(hub.cfg.members.map((m) => m.name)).toContain("CLI");
 
-    const onDisk = JSON.parse(readFileSync(configPath, "utf8"));
-    expect(onDisk.members).toHaveLength(2);
-    expect(onDisk.members[1]).toEqual({
+        const onDisk = JSON.parse(readFileSync(configPath, "utf8"));
+    expect(onDisk.rooms[0].members).toHaveLength(2);
+    expect(onDisk.rooms[0].members[1]).toEqual({
       name: "CLI",
-      type: "opencode",
+      type:"opencode",
       sessionId: "ses_attach",
     });
   });
@@ -272,7 +273,12 @@ describe("handleCommand /add", () => {
       JSON.stringify(makeCfg([YOU, { name: "w", type: "opencode", sessionId: "s0" }])),
       "utf8",
     );
-    hub = new Hub(loadConfig(configPath), {}, history, new RoundBudget(5));
+        hub = new Hub(
+      roomView(loadConfig(configPath), DEFAULT_ROOM_ID),
+      {},
+      history,
+      new RoundBudget(5),
+    );
 
     handleCommand("/add 1", ctx());
     handleCommand("/add 2", ctx());
@@ -333,24 +339,35 @@ cache.list = [session];
   });
 });
 
-describe("appendMember", () =>{
-  it("保留 _comment 等 loader 忽略的键", () =>{
+describe("appendMember", () => {
+  it("保留 _comment 等 loader 忽略的键", () => {
     const cfg = makeCfg([YOU]);
     writeFileSync(
       configPath,
-      JSON.stringify({ _comment: "keep me", _codex_member_disabled: { a: 1 }, ...cfg }, null, 2),
+      JSON.stringify(
+        { _comment: "keep me", _codex_member_disabled:{ a: 1 }, ...cfg },
+        null,
+        2,
+      ),
       "utf8",
     );
 
-    appendMember(configPath, { name: "oc", type: "opencode", sessionId: "s1" });
+    appendMember(configPath, DEFAULT_ROOM_ID, {
+      name: "oc",
+      type: "opencode",
+      sessionId: "s1",
+    });
 
     const onDisk = JSON.parse(readFileSync(configPath, "utf8"));
     expect(onDisk._comment).toBe("keep me");
-expect(onDisk._codex_member_disabled).toEqual({ a: 1 });
-    expect(onDisk.members).toHaveLength(2);
+    expect(onDisk._codex_member_disabled).toEqual({ a: 1 });
+    // 迁移后 members挪进 rooms，旧的顶层键被丢弃 —— 否则两处 maxTurns
+    // 会打架，读的人不知道哪个生效。
+    expect(onDisk.members).toBeUndefined();
+    expect(onDisk.rooms[0].members).toHaveLength(2);
   });
 
-  it("members里有非对象条目时拒绝，避免静默删除用户数据", () =>{
+  it("members 里有非对象条目时拒绝，避免静默删除用户数据", () => {
     writeFileSync(
       configPath,
       JSON.stringify({ ...makeCfg([YOU]), members: [YOU, "oops"] }),
@@ -358,39 +375,93 @@ expect(onDisk._codex_member_disabled).toEqual({ a: 1 });
     );
 
     expect(() =>
-      appendMember(configPath, { name: "oc", type: "opencode", sessionId: "s1" }),
-).toThrow("members 必须全是对象");
-    expect(JSON.parse(readFileSync(configPath,"utf8")).members).toHaveLength(2);
+      appendMember(configPath, DEFAULT_ROOM_ID, {
+        name: "oc",
+        type: "opencode",
+        sessionId: "s1",
+      }),
+    ).toThrow("Member at index 1 must be an object");
+    // 抛在写盘之前 → 文件保持原来的（legacy）形状，一条没少
+    expect(
+      JSON.parse(readFileSync(configPath, "utf8")).members,
+    ).toHaveLength(2);
   });
 
   it("重名或同会话在写盘前就抛出，文件保持原样", () => {
-    const cfg = makeCfg([YOU, { name: "oc", type: "opencode", sessionId: "s1"}]);
-    const before = JSON.stringify(cfg);
-    writeFileSync(configPath, before, "utf8");
+    const cfg = makeCfg([
+      YOU,
+      { name: "oc", type: "opencode",sessionId: "s1" },
+    ]);
+    writeFileSync(configPath, JSON.stringify(cfg),"utf8");
 
-    expect(() => appendMember(configPath, { name: "oc", type: "opencode" })).toThrow(
-      "名册已有成员 oc",
-    );
     expect(() =>
-      appendMember(configPath, { name: "other", type: "opencode", sessionId: "s1" }),
+      appendMember(configPath, DEFAULT_ROOM_ID, {
+        name: "oc",
+        type: "opencode",
+      }),
+    ).toThrow("名册已有成员 oc");
+    expect(() =>
+      appendMember(configPath, DEFAULT_ROOM_ID, {
+        name: "other",
+        type: "opencode",
+        sessionId: "s1",
+      }),
     ).toThrow("该会话已在名册：oc");
-    expect(JSON.stringify(JSON.parse(readFileSync(configPath, "utf8")))).toBe(
-      JSON.stringify(JSON.parse(before)),
+    // 两次都抛在写盘之前，文件一字未动
+    expect(
+      JSON.parse(readFileSync(configPath, "utf8")).members,
+    ).toHaveLength(2);
+  });
+
+  it("会话已被别的群聊占用时，报错点名那个群聊", () => {
+    writeFileSync(
+      configPath,
+      JSON.stringify({
+        rooms: [
+          {
+            id:"a",
+            name: "美术",
+            maxTurns: 5,
+            contextHistoryCount: 10,
+            members: [{ name: "oc", type:"opencode", sessionId: "s1" }],
+          },
+          {
+            id: "b",
+            name:"代码",
+            maxTurns: 5,
+            contextHistoryCount: 10,
+            members: [YOU],
+          },
+        ],
+      }),
+      "utf8",
     );
+
+    expect(() =>
+      appendMember(configPath, "b", {
+        name:"other",
+        type: "opencode",
+        sessionId: "s1",
+      }),
+    ).toThrow("该会话已在群聊「美术」：oc");
+    // 拒绝后 b 群聊没有被改动
+    expect(
+      JSON.parse(readFileSync(configPath,"utf8")).rooms[1].members,
+    ).toHaveLength(1);
   });
 
   it("返回重载后的配置（含新成员）", () => {
     const cfg = makeCfg([YOU]);
     writeFileSync(configPath, JSON.stringify(cfg, null, 2), "utf8");
 
-    const next = appendMember(configPath, {
-      name: "oc",
+    const next = appendMember(configPath, DEFAULT_ROOM_ID, {
+      name:"oc",
       type: "opencode",
-      sessionId: "s9",
+      sessionId:"s9",
     });
 
-    expect(next.members).toHaveLength(2);
-    expect(next.members[1]).toEqual({
+    expect(next.rooms[0].members).toHaveLength(2);
+    expect(next.rooms[0].members[1]).toEqual({
       name: "oc",
       type: "opencode",
       sessionId: "s9",

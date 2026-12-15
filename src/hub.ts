@@ -8,6 +8,9 @@ import type { GroupConfig, Member, ModelRef } from "./types.js";
 /** Exact notice pushed when the round budget refuses a delivery. */
 const EXHAUSTED_NOTICE = "⏸ 轮次用完，等你发言";
 
+/** Notices are ephemeral — only the tail of this many entries is kept. */
+const NOTICE_CAP = 500;
+
 function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
@@ -20,8 +23,9 @@ function errorMessage(error: unknown): string {
  * envelope carries the very message being delivered; only addressed agent
  * replies charge the round budget.
  *
- * `notice` is an append-only array of `{level, text}` entries the panel
- * drains — the hub never clears it.
+ * `notice` is a bounded tail buffer of `{level, text}` entries. Both UIs
+ * read it through `noticesAfter(absoluteCursor)`; trimming advances
+ * `noticeBase` so indices never shift under a reader's feet.
  */
 export class Hub {
   /**
@@ -30,6 +34,8 @@ export class Hub {
    */
   budget: RoundBudget;
   notice: Array<{ level: "info" | "warn"; text: string }> = [];
+  /** Absolute index of `notice[0]`; grows as the tail buffer trims. */
+  noticeBase = 0;
 
   private readonly adapters: Record<string, GroupAdapter>;
   private readonly history: History;
@@ -110,18 +116,34 @@ export class Hub {
    * Human speech: always opens a new round, then routes by @mention —
    * no `@` at all broadcasts to the whole roster (minus the sender).
    * Human deliveries never charge the budget.
+   *
+   * `source` names the member window the human typed this into (the
+   * `onHuman` path); speech from the panel/web omits it. A window
+   * message WITHOUT `@` is a one-to-one with that member: it still
+   * counts as the human's group speech (history + panel, `to` records
+   * the member it was said to) but is delivered to nobody — the source
+   * window already carries the original text, so injecting an envelope
+   * back would show the human their own message twice. An explicit `@`
+   * keeps the normal addressing rules, source window included: an
+   * addressed member is always told.
    */
-  humanSay(text: string): void {
+  humanSay(text: string, source?: string): void {
     this.budget.openRound();
     this.roundNo++;
     const from = this.humanName();
     const roster = this.roster();
     const mentions = parseMentions(text, roster);
-    const targets = (mentions.length === 0 ? roster : mentions).filter(
+    const addressed = mentions.length > 0;
+    // `to` = who this was said to; delivery targets derive from it.
+    const to = (addressed ? mentions : source ? [source] : roster).filter(
       (name) => name !== from,
     );
-    this.append(from, targets, text, "human", this.roundNo);
-    this.deliver(from, targets, "queue");
+    // Unaddressed window speech goes back nowhere (see the doc above).
+    const targets = addressed || source === undefined ? to : [];
+    this.append(from, to, text, "human", this.roundNo);
+    // Human speech preempts at the next step boundary: a late reply to an
+    // already-advanced conversation is worse than dropping the old task.
+    this.deliver(from, targets, "steer");
   }
 
   /**
@@ -163,6 +185,28 @@ export class Hub {
       return;
     }
     this.deliver(from, targets, "steer");
+  }
+
+  /**
+   * Reply to a member's pending `question` tool call from the group. Returns
+   * false (with a warn notice) when the member has no adapter, no support,
+   * or no question waiting — the command echoes that back to the human.
+   */
+  async answerQuestion(memberName: string, answer: string): Promise<boolean> {
+    const member = this.cfg_.members.find((m) => m.name === memberName);
+    const adapter = this.adapters[memberName];
+    if (!member || !adapter?.answerQuestion) {
+      this.warn(`${memberName} 不支持群里回答提问`);
+      return false;
+    }
+    try {
+      const ok = await adapter.answerQuestion(member, answer);
+      if (!ok) this.warn(`${memberName} 当前没有待答提问`);
+      return ok;
+    } catch (error) {
+      this.warn(`回投答案给 ${memberName} 失败: ${errorMessage(error)}`);
+      return false;
+    }
   }
 
   /**
@@ -272,9 +316,10 @@ export class Hub {
     adapter.onReply((memberName, text) => {
       this.agentReply(memberName, text);
     });
-    // 人类直接在成员窗口打字 → 按设计计入群：等同面板里的 you 发言
-    // （开一轮、按 @寻址广播；信封侧靠 metadata.groupchat 区分注入）。
-    adapter.onHuman?.((text) => this.humanSay(text));
+    // 人类直接在成员窗口打字 → 按设计计入群（开一轮、入历史）；带来源
+    // 成员名，让 hub 能把"对该成员的单聊"与群发言区分开（无 @ 的窗口
+    // 直发不回投，信封侧靠 metadata.groupchat 区分注入）。
+    adapter.onHuman?.((memberName, text) => this.humanSay(text, memberName));
     void adapter.start().catch((error) => {
       this.warn(`${name} 适配器启动失败: ${errorMessage(error)}`);
     });
@@ -317,12 +362,44 @@ export class Hub {
     this.notice.push({ level: "warn", text });
   }
 
+  /** Absolute index just past the last notice — store this as a cursor. */
+  get noticeEnd(): number {
+    return this.noticeBase + this.notice.length;
+  }
+
+  /**
+   * Read notices newer than an absolute cursor, trimming the tail buffer
+   * first. Trimming shifts array indices but never absolute positions, so
+   * two independent readers (panel + web SSE) keep their own cursors
+   * without either clearing the other's view or the buffer growing forever.
+   */
+  noticesAfter(absoluteCursor: number): Array<{
+    level: "info" | "warn";
+    text: string;
+  }> {
+    const excess = this.notice.length - NOTICE_CAP;
+    if (excess > 0) {
+      this.notice.splice(0, excess);
+      this.noticeBase += excess;
+    }
+    const start = Math.max(
+      0,
+      Math.min(this.notice.length, absoluteCursor - this.noticeBase),
+    );
+    return this.notice.slice(start);
+  }
+
   /** Build one envelope per target and hand it to that member's adapter. */
   private deliver(
     from: string,
     targets: string[],
     mode: "queue" | "steer",
   ): void {
+    if (targets.length === 0) return;
+    // Read once for every target: the history only grows between the
+    // envelopes of one delivery, so N targets used to mean N identical
+    // full-file reads for one message.
+    const history = this.history.all();
     for (const name of targets) {
       const member = this.cfg_.members.find((m) => m.name === name);
       if (!member) continue; // parseMentions only yields roster names
@@ -333,12 +410,7 @@ export class Hub {
         }
         continue;
       }
-      const envelope = buildEnvelope(
-        name,
-        from,
-        this.history.all(),
-        this.cfg_,
-      );
+      const envelope = buildEnvelope(name, from, history, this.cfg_);
       void adapter.deliver(member, envelope, mode).catch((error) => {
         this.warn(`投递给 ${name} 失败: ${errorMessage(error)}`);
       });

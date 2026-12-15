@@ -164,6 +164,178 @@ describe("OpenCodeAdapter", () => {
     ]);
   });
 
+    it("step.ended 即冲刷——不等 execution.succeeded（长执行/被提问阻塞时它不来）", async () => {
+    const { adapter, fake, replies } = setup();
+    await adapter.start();
+
+    fake.push("session.text.delta", {
+      sessionId: "s-a",
+      messageId: "m1",
+      text: "阶段一产出",
+    });
+    expect(replies).toHaveLength(0);
+
+    // 真机上 execution.succeeded 只在整个执行结束时来；工具密集的
+    // 一轮可能几分钟，提问时更是永远不来。step.ended每步都发。
+    fake.push("session.step.ended", {
+      sessionId: "s-a",
+      assistantMessageID: "m1",
+      finish:"tool-calls",
+    });
+    expect(replies).toEqual([["a", "阶段一产出"]]);
+
+    // 冲刷后缓冲已清空：随后的 succeeded 不会二次捕获
+    fake.push("session.execution.succeeded", { sessionId: "s-a" });
+    expect(replies).toHaveLength(1);
+  });
+
+  it("step.ended 空缓冲不发消息——纯工具步骤不产生空回复", async () => {
+    const { adapter, fake, replies } = setup();
+    await adapter.start();
+
+    fake.push("session.step.ended", {
+      sessionId: "s-a",
+      assistantMessageID: "m1",
+      finish: "tool-calls",
+    });
+    expect(replies).toHaveLength(0);
+  });
+
+  it("question 工具调用立即冲刷并渲染面板——阻塞前就把问题亮出来", async () => {
+    const { adapter, fake, replies } = setup();
+    await adapter.start();
+
+    fake.push("session.text.delta", {
+      sessionId: "s-a",
+      messageId: "m1",
+      text: "我先查了数据，两个问题如下：",
+    });
+    expect(replies).toHaveLength(0);
+
+    fake.push("session.tool.called", {
+sessionId: "s-a",
+      assistantMessageID: "m1",
+      id: "call_q1",
+      input: {
+        questions: [
+          {
+            header: "后期吃力",
+            question: "后期吃力按哪档解？",
+            options: [
+              { label: "组合拳（推荐）", description: "降血量+章节成长" },
+              { label: "只降血量", description: "改动一行" },
+            ],
+          },
+        ],
+      },
+    });
+
+    expect(replies).toHaveLength(1);
+    const [name, text] = replies[0]!;
+    expect(name).toBe("a");
+    expect(text).toContain("我先查了数据");
+    // 群里可直接答：必须点明 /answer @成员，否则用户又去翻 OpenCode 窗口。
+    expect(text).toContain("❓ 提问");
+    expect(text).toContain("/answer @a <你的答案>");
+    expect(text).not.toContain("OpenCode 窗口作答");
+    expect(text).toContain("后期吃力按哪档解？");
+    expect(text).toContain("1. 组合拳（推荐）");
+    expect(text).toContain("   降血量+章节成长");
+    expect(text).toContain("2. 只降血量");
+
+    // 阻塞期间的重复 tool.called（重放）不二次发送
+    fake.push("session.tool.called", {
+      sessionId: "s-a",
+      assistantMessageID: "m1",
+      id: "call_q1",
+      input: { questions: [{ question: "后期吃力按哪档解？"}] },
+    });
+    expect(replies).toHaveLength(1);
+  });
+
+  it("form.created 记录问题表单，answerQuestion 把群里的答案回投到 reply 端点", async () => {
+    const { adapter, fake, calls } = setup([A]);
+    await adapter.start();
+
+    fake.push("form.created", {
+      form: {
+        id: "frm_1",
+        sessionID: "s-a",
+        title: "Questions",
+        metadata: { kind: "question" },
+        fields: [
+          {
+            key: "q0",
+            options: [
+              { value: "红色", label: "红色" },
+              { value: "蓝色", label: "蓝色" },
+            ],
+          },
+        ],
+      },
+    });
+
+    expect(await adapter.answerQuestion(A, "2")).toBe(true);
+    const reply = calls.find((c) => c.url.includes("/form/frm_1/reply"));
+    expect(reply).toBeDefined();
+    expect(reply!.init.method).toBe("POST");
+    expect(JSON.parse(String(reply!.init.body))).toEqual({ answer: { q0: "蓝色" } });
+
+    // 已答过的表单不再重复提交。
+    expect(await adapter.answerQuestion(A, "1")).toBe(false);
+  });
+
+  it("answerQuestion 在没有 form.created 时回退到 GET /form", async () => {
+    const { adapter, calls } = setup([A], {
+      respond: (url) =>
+        url.endsWith("/form")
+          ? (new Response(
+              JSON.stringify({
+                data: [
+                  {
+                    id: "frm_2",
+                    sessionID: "s-a",
+                    metadata: { kind: "question" },
+                    fields: [{ key: "q0", options: [{ value: "好", label: "好" }] }],
+                  },
+                ],
+              }),
+              { status: 200 },
+            ))
+          : new Response(null, { status: 204 }),
+    });
+    await adapter.start();
+
+    expect(await adapter.answerQuestion(A, "好")).toBe(true);
+    expect(calls.some((c) => c.url.endsWith("/api/session/s-a/form"))).toBe(true);
+    expect(calls.some((c) => c.url.includes("/form/frm_2/reply"))).toBe(true);
+  });
+
+  it("非question 的工具调用不冲刷、不渲染", async () => {
+    const { adapter, fake, replies } = setup();
+    await adapter.start();
+
+    fake.push("session.text.delta", {
+sessionId: "s-a",
+      messageId: "m1",
+      text: "读文件中",
+    });
+    fake.push("session.tool.called", {
+      sessionId: "s-a",
+      assistantMessageID: "m1",
+      id: "call_r1",
+      input: { path: "D:/x.ts" },
+    });
+    expect(replies).toHaveLength(0);
+
+    fake.push("session.step.ended", {
+      sessionId:"s-a",
+      assistantMessageID: "m1",
+      finish:"tool-calls",
+    });
+    expect(replies).toEqual([["a", "读文件中"]]);
+  });
+
   it("非名册会话的事件被忽略", async () => {
     const { adapter, fake, replies, notices } = setup();
     await adapter.start();
@@ -445,8 +617,8 @@ describe("OpenCodeAdapter 真机帧嵌套结构（type 在根级，字段嵌在 
 
   it("嵌套 inbox.enqueued：人类直发 → onHuman；带 groupchat 标记 → 过滤", async () => {
     const { adapter, fake } = setup();
-    const humans: string[] = [];
-    adapter.onHuman((text) => humans.push(text));
+    const humans: Array<[string, string]> = [];
+    adapter.onHuman((member, text) => humans.push([member, text]));
     await adapter.start();
 
     fake.push(
@@ -457,7 +629,7 @@ describe("OpenCodeAdapter 真机帧嵌套结构（type 在根级，字段嵌在 
         item: { type: "user", payload: { text: "人类在窗口里插话" } },
       }),
     );
-    expect(humans).toEqual(["人类在窗口里插话"]);
+    expect(humans).toEqual([["a", "人类在窗口里插话"]]);
 
     fake.push(
       "message",
@@ -579,8 +751,8 @@ describe("OpenCodeAdapter 真机事件流（无 event 行，类型在 data.type 
 
   it("成员窗口里人类直发（无 metadata.groupchat）→ onHuman；hub 注入的信封被过滤", async () => {
     const { adapter, fake } = setup();
-    const humans: string[] = [];
-    adapter.onHuman((text) => humans.push(text));
+    const humans: Array<[string, string]> = [];
+    adapter.onHuman((member, text) => humans.push([member, text]));
     await adapter.start();
 
     const inbox = (inboxID: string, payload: Record<string, unknown>) => ({
@@ -594,7 +766,7 @@ describe("OpenCodeAdapter 真机事件流（无 event 行，类型在 data.type 
       "message",
       inbox("in1", { text: "人类在窗口里插话" }),
     );
-    expect(humans).toEqual(["人类在窗口里插话"]);
+    expect(humans).toEqual([["a", "人类在窗口里插话"]]);
 
     // 重放同一 inbox 消息：幂等
     fake.push(

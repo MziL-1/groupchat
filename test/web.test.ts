@@ -1,0 +1,303 @@
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { createServer } from"node:http";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import type { AddressInfo } from "node:net";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { roomConfigView } from"../src/config";
+import { historyFileFor, History } from "../src/history";
+import { Hub } from "../src/hub";
+import { RoundBudget } from "../src/rounds";
+import type { PanelEnv, RoomRuntime } from "../src/rooms";
+import {
+  DEFAULT_ROOM_ID,
+  DEFAULT_ROOM_NAME,
+  type GroupConfig,
+  type Member,
+} from"../src/types";
+import { startWebServer, type WebServer } from "../src/web/server";
+
+const YOU: Member = { name: "you", type: "human" };
+
+let dir: string;
+let configPath: string;
+let env: PanelEnv;
+let server: WebServer;
+let base: string;
+
+function shared(): GroupConfig {
+  return {
+    maxTurns: 5,
+    contextHistoryCount: 10,
+    members: [YOU],
+    // Discard port: `listOpenCodeSessions` refuses instantly instead of
+    // hanging a test on a real service.
+    opencode: { baseUrl: "http://127.0.0.1:9" },
+    commands: { codex: "codex", dsh: "dsh", dshArgs: [] },
+  };
+}
+
+function runtimeFor(id: string, name: string): RoomRuntime {
+  const history = new History(join(dir, historyFileFor(id)));
+  return {
+    id,
+    name,
+    history,
+    hub: new Hub(shared(), {}, history, new RoundBudget(5)),
+  };
+}
+
+/** Collect SSE frames for `ms`, resolving when the window closes. */
+function collect(url: string, ms: number): Promise<unknown[]> {
+  return (async () =>{
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), ms);
+    const events: unknown[] = [];
+    try {
+      const res = await fetch(url, {
+        headers: { accept: "text/event-stream" },
+        signal: controller.signal,
+      });
+      const reader = res.body!.getReader();
+      const decoder = new TextDecoder();
+      let buffer = "";
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+        let end= buffer.indexOf("\n\n");
+        while (end !== -1) {
+          const frame = buffer.slice(0, end);
+          buffer = buffer.slice(end + 2);
+          end = buffer.indexOf("\n\n");
+          const data = frame
+            .split("\n")
+            .filter((line) => line.startsWith("data: "))
+            .map((line) => line.slice(6))
+            .join("\n");
+          if (data !== "") {
+            try {
+              events.push(JSON.parse(data));
+            } catch {
+              /* comment frame */
+            }
+          }
+        }
+      }
+    } catch {
+      /* aborted */
+    }
+    clearTimeout(timer);
+    return events;
+  })();
+}
+
+const sleep = (ms: number): Promise<void> =>
+  new Promise((resolve) =>setTimeout(resolve, ms));
+
+beforeEach(async () => {
+  dir = mkdtempSync(join(tmpdir(), "groupchat-web-"));
+  configPath = join(dir, "group.json");
+  writeFileSync(configPath, JSON.stringify(shared()), "utf8");
+
+  env = {
+    runtimes: [runtimeFor(DEFAULT_ROOM_ID, DEFAULT_ROOM_NAME)],
+    initialRoomId: DEFAULT_ROOM_ID,
+    configPath,
+    createRuntime: (room) =>({
+      id: room.id,
+      name: room.name,
+      history: new History(join(dir, historyFileFor(room.id))),
+      hub: new Hub(
+        roomConfigView(room, shared()),
+        {},
+        new History(join(dir, historyFileFor(room.id))),
+        new RoundBudget(room.maxTurns),
+      ),
+    }),
+publishConfig: () => {},
+    stopAll: () => {},
+  };
+
+server = await startWebServer({ env, port: 0 });
+  base = server.url;
+});
+
+afterEach(async () => {
+  await server.close();
+  rmSync(dir, { recursive: true, force: true });
+});
+
+async function post(path: string, body: unknown) {
+  const res = await fetch(base+ path, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(body),
+  });
+  return { status: res.status,json: (await res.json()) as any };
+}
+
+describe("web server", ()=> {
+  it("serves the shell page", async () =>{
+    const res = await fetch(base + "/");
+    expect(res.status).toBe(200);
+    expect(res.headers.get("content-type")).toContain("text/html");
+    expect(await res.text()).toContain('<div id="root">');
+  });
+
+  it("serves stylesheets with a css content type", async () => {
+    const res = await fetch(base + "/style.css");
+    expect(res.status).toBe(200);
+    expect(res.headers.get("content-type")).toContain("text/css");
+  });
+
+  it("refuses to serve outside the public directory", async () => {
+    const res = await fetch(base + "/..%2f..%2fpackage.json");
+    expect([403, 404]).toContain(res.status);
+  });
+
+it("404s an unknown room", async () => {
+    const res= await fetch(base + "/api/room/nope");
+    expect(res.status).toBe(404);
+  });
+
+  it("reports the room list", async () => {
+const body = (await (await fetch(base + "/api/state")).json()) as any;
+    expect(body.rooms).toHaveLength(1);
+    expect(body.rooms[0]).toMatchObject({ id: DEFAULT_ROOM_ID });
+    expect(body.initialRoomId).toBe(DEFAULT_ROOM_ID);
+  });
+
+  it("serves a room's roster, budget and history", async () =>{
+    env.runtimes[0]!.history.append({
+      id: "m1",
+      ts: 1,
+      from: "you",
+      to: [],
+      text: "hello",
+      kind: "human",
+      round:1,
+    });
+
+    const body = (await (
+      await fetch(`${base}/api/room/${DEFAULT_ROOM_ID}`)
+    ).json()) as any;
+
+    expect(body.name).toBe(DEFAULT_ROOM_NAME);
+    expect(body.members).toEqual([
+      {
+        name: "you",
+        type: "human",
+        sessionId: null,
+        sessionTitle: null,
+        sessionDir: null,
+        model: null,
+      },
+    ]);
+    expect(body.budget).toMatchObject({ used: 0, max: 5 });
+    expect(body.messages).toHaveLength(1);
+    expect(body.messages[0].text).toBe("hello");
+  });
+
+  it("resolves a member's session id to the window's original title", async () => {
+    // Fake OpenCode service: the roster labels a card by the window's own
+    // name, which only the `/api/session` listing knows.
+    const upstream = createServer((req, res) =>{
+      if (req.url !== "/api/session") {
+        res.writeHead(404).end();
+        return;
+      }
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(
+        JSON.stringify({
+          data: [
+            {
+              id: "ses_art",
+              title: "美术窗口",
+              location: { directory: "D:/art" },
+              time: { viewed: 1 },
+            },
+          ],
+        }),
+      );
+    });
+    await new Promise<void>((resolve) =>
+      upstream.listen(0, "127.0.0.1", resolve),
+    );
+    const port = (upstream.address() as AddressInfo).port;
+
+    try {
+      const cfg = env.runtimes[0]!.hub.cfg;
+      cfg.opencode.baseUrl = `http://127.0.0.1:${port}`;
+      cfg.members.push({ name:"art", type: "opencode", sessionId: "ses_art" });
+
+      const body = (await (
+        await fetch(`${base}/api/room/${DEFAULT_ROOM_ID}`)
+      ).json())as any;
+
+      expect(body.members).toContainEqual(
+        expect.objectContaining({
+          name: "art",
+          sessionId: "ses_art",
+          sessionTitle: "美术窗口",
+          sessionDir: "D:/art",
+        }),
+      );
+    } finally {
+      await new Promise((resolve) => upstream.close(resolve));
+    }
+  });
+
+  it("plain speech reaches the hub and comes back over SSE", async () => {
+    const stream = collect(`${base}/api/events`, 700);
+    await sleep(150);
+
+    const res = await post(`/api/room/${DEFAULT_ROOM_ID}/message`, {
+      text: "广播一条",
+    });
+    expect(res.status).toBe(200);
+    expect(res.json.echo).toBeNull();
+
+    const events = (await stream) as Array<{
+      type: string;
+      roomId: string;
+      rows?: Array<{ text: string }>;
+    }>;
+const rows = events.find((e) => e.type === "rows");
+    expect(rows?.roomId).toBe(DEFAULT_ROOM_ID);
+    expect(rows?.rows?.some((r) => r.text === "广播一条")).toBe(true);
+    // and it really landed in the JSONL, not just in memory
+    expect(env.runtimes[0]!.history.all().map((m) => m.text)).toContain(
+      "广播一条",
+    );
+  });
+
+  it("a slash command echoes instead of speaking", async () =>{
+    const res = await post(`/api/room/${DEFAULT_ROOM_ID}/message`, {
+      text: "/status",
+    });
+    expect(res.json.echo).toContain("轮次 0/5");
+    expect(env.runtimes[0]!.history.all()).toHaveLength(0);
+  });
+
+  it("/new creates the room, switches the client and broadcasts rooms",async() => {
+    const stream = collect(`${base}/api/events`, 700);
+    await sleep(150);
+
+    const res = await post(`/api/room/${DEFAULT_ROOM_ID}/message`, {
+      text: "/new 美术",
+    });
+
+    expect(res.status).toBe(200);
+    expect(res.json.echo).toContain("已创建群聊「美术」");
+    // The response tells this client which room to display now.
+    expect(res.json.roomId).not.toBe(DEFAULT_ROOM_ID);
+    expect(env.runtimes).toHaveLength(2);
+
+    const events = (await stream) as Array<{ type: string; rooms?: unknown[] }>;
+    // 第一次 tick 必然先广播初始列表；要看的是最后一次—— 它必须包含
+    // /new 刚建出来的那个群。
+    const broadcasts = events.filter((e) => e.type === "rooms");
+    expect(broadcasts.at(-1)?.rooms).toHaveLength(2);
+  });
+});

@@ -14,10 +14,13 @@ class FakeAdapter implements GroupAdapter {
     member: Member;
     envelope: string;
     mode: "queue" | "steer";
-  }> = [];
+    }> = [];
   started = false;
   stopped = false;
   private cb: ((memberName: string, text: string) => void) | null = null;
+
+  /** 这个假适配器代表的成员名——`interject` 用它冒充"哪个窗口"。 */
+  constructor(readonly name: string = "?") {}
 
   async start(): Promise<void> {
     this.started = true;
@@ -40,16 +43,16 @@ class FakeAdapter implements GroupAdapter {
   }
 
   /** hub 可选注册的人类窗口回调；测试用 interject 触发。 */
-  private humanCb: ((text: string) => void) | null = null;
+  private humanCb: ((memberName: string, text: string) => void) | null = null;
 
-  onHuman(cb: (text: string) => void): void {
+  onHuman(cb: (memberName: string, text: string) => void): void {
     this.humanCb = cb;
   }
 
   /** Simulate a human typing directly into this member's own window. */
   interject(text: string): void {
     if (!this.humanCb) throw new Error("hub never registered an onHuman callback");
-    this.humanCb(text);
+    this.humanCb(this.name, text);
   }
 
   /** Simulate this member answering into the hub. */
@@ -107,7 +110,7 @@ function makeHub(
   for (const member of config.members) {
     if (member.type === "human") continue;
     if (opts?.withoutAdapters?.includes(member.name)) continue;
-    const fake = new FakeAdapter();
+    const fake = new FakeAdapter(member.name);
     fakes.set(member.name, fake);
     adapters[member.name] = fake;
   }
@@ -123,7 +126,7 @@ describe("Hub.humanSay", () => {
 
     expect(fakes.get("a")!.deliveries).toHaveLength(1);
     expect(fakes.get("b")!.deliveries).toHaveLength(1);
-    expect(fakes.get("a")!.deliveries[0]!.mode).toBe("queue");
+    expect(fakes.get("a")!.deliveries[0]!.mode).toBe("steer");
 
     const messages = history.all();
     expect(messages).toHaveLength(1);
@@ -287,17 +290,48 @@ describe("Hub human window interjection (onHuman)", () => {
     expect(fakes.get("a")!.deliveries).toHaveLength(0);
     expect(hub.budget.state()).toEqual({ active: true, used: 0, max: 5 });
 
-    // 无 @ 则广播全体（发送者除外）
+    // 无 @ 的窗口直发 = 对来源成员的单聊：入群历史但谁也不投
+    fakes.get("a")!.deliveries.length = 0;
+    fakes.get("b")!.deliveries.length = 0;
     fakes.get("a")!.interject("再插一句");
-    expect(history.all().at(-1)).toMatchObject({ from: "you", kind: "human" });
+    expect(history.all().at(-1)).toMatchObject({
+      from: "you",
+      to: ["a"], // 记为"对 a 说的"
+      text: "再插一句",
+      kind: "human",
+    });
+    // a 的窗口里已有原文，回投只会让它看到两遍；b 与这条单聊无关
+    expect(fakes.get("a")!.deliveries).toHaveLength(0);
+    expect(fakes.get("b")!.deliveries).toHaveLength(0);
+    // 仍然开轮：a 之后 @b 接话照常计费
+    expect(hub.budget.state()).toEqual({ active: true, used: 0, max: 5 });
+  });
+
+  it("窗口里显式 @（含 @all）保持正常寻址：被点名的成员照收，来源窗口也在内", () => {
+    const { hub, fakes, history } = makeHub(cfg([A, B, YOU]));
+
+    fakes.get("a")!.interject("@all 有件事说一下");
+
+    expect(history.all()[0]).toMatchObject({ from: "you", to: ["a", "b"] });
+    expect(fakes.get("a")!.deliveries).toHaveLength(1); // 显式点名 → 照常投
+    expect(fakes.get("b")!.deliveries).toHaveLength(1);
+    expect(hub.budget.state().active).toBe(true);
+  });
+
+  it("面板路径（无来源窗口）无@ 仍然广播全体", () => {
+    const { hub, fakes, history } = makeHub(cfg([A, B, YOU]));
+
+    hub.humanSay("面板里的广播");
+
+    expect(history.all()[0]!.to).toEqual(["a", "b"]);
     expect(fakes.get("a")!.deliveries).toHaveLength(1);
-    expect(fakes.get("b")!.deliveries).toHaveLength(2);
+    expect(fakes.get("b")!.deliveries).toHaveLength(1);
   });
 });
 
 describe("Hub reload", () => {
   it("swaps cfg, stops removed members, starts added members via the factory, and routes to them", () => {
-    const fakeC = new FakeAdapter();
+    const fakeC = new FakeAdapter("c");
     const { hub, fakes } = makeHub(cfg([A, B]), {
       factory: (member) => (member.name === "c" ? fakeC : null),
     });
@@ -358,7 +392,7 @@ describe("Hub reload", () => {
   });
 
   it("保留成员改了 type → 停掉旧适配器、换上工厂新建的那个", () => {
-    const codexFake = new FakeAdapter();
+    const codexFake = new FakeAdapter("codex");
     const { hub, fakes } = makeHub(cfg([{ name: "x", type: "opencode" }]), {
       factory: (member) => (member.type === "codex" ? codexFake : null),
     });
@@ -448,7 +482,7 @@ describe("Hub 模型映射（modelOf / setModel）", () => {
   });
 
   it("setModel 分派到适配器并更新映射", () => {
-    const capable = new ModelCapableAdapter();
+    const capable = new ModelCapableAdapter("a");
     const config = cfg([A]);
     const hub = new Hub(
       config,
@@ -504,5 +538,81 @@ describe("Hub 模型映射（modelOf / setModel）", () => {
       model: DEFAULT_MODEL,
     });
     expect(dshCapable.modelCalls.at(-1)).toEqual({ member: DSH, model: null });
+  });
+});
+
+describe("Hub.answerQuestion", () => {
+  class AnsweringAdapter extends FakeAdapter {
+    readonly answers: Array<[string, string]> = [];
+    ok = true;
+
+    async answerQuestion(member: Member, answer: string): Promise<boolean> {
+      this.answers.push([member.name, answer]);
+      return this.ok;
+    }
+  }
+
+  function setup() {
+    const history = new History(join(dir, "history.jsonl"));
+    const answering = new AnsweringAdapter("a");
+    const hub = new Hub(
+      cfg([A, B, YOU]),
+      { a: answering, b: new FakeAdapter("b") },
+      history,
+      new RoundBudget(5),
+    );
+    return { hub, answering };
+  }
+
+  it("routes the group answer to the member's adapter", async () => {
+    const { hub, answering } = setup();
+    expect(await hub.answerQuestion("a", "蓝色")).toBe(true);
+    expect(answering.answers).toEqual([["a", "蓝色"]]);
+  });
+
+  it("warns instead of throwing when no question is pending", async () => {
+    const { hub, answering } = setup();
+    answering.ok = false;
+    expect(await hub.answerQuestion("a", "蓝色")).toBe(false);
+    expect(hub.notice.some((n) => n.text.includes("没有待答提问"))).toBe(true);
+  });
+
+  it("warns for a member whose adapter has no answer capability", async () => {
+    const { hub } = setup();
+    expect(await hub.answerQuestion("b", "蓝色")).toBe(false);
+    expect(hub.notice.some((n) => n.text.includes("不支持群里回答"))).toBe(true);
+  });
+});
+
+describe("Hub notice buffer (bounded tail)", () => {
+  it("caps the tail but absolute cursors keep advancing", () => {
+    const { hub } = makeHub(cfg([A]));
+    // NOTICE_CAP is 500 — 505 pushes must trim 5 without losing the tail.
+    for (let i = 0; i < 505; i++) {
+      hub.notice.push({ level: "warn", text: `n${i}` });
+    }
+
+    const all = hub.noticesAfter(0);
+    expect(all).toHaveLength(500);
+    expect(all[0]!.text).toBe("n5");
+    expect(all.at(-1)!.text).toBe("n504");
+    expect(hub.noticeEnd).toBe(505);
+  });
+
+  it("two independent readers never steal each other's notices", () => {
+    const { hub } = makeHub(cfg([A]));
+    hub.notice.push({ level: "warn", text: "one" });
+
+    const panel = hub.noticesAfter(0);
+    const panelCursor = hub.noticeEnd;
+    expect(panel.map((n) => n.text)).toEqual(["one"]);
+    expect(hub.noticesAfter(panelCursor)).toEqual([]);
+
+    hub.notice.push({ level: "warn", text: "two" });
+    expect(hub.noticesAfter(panelCursor).map((n) => n.text)).toEqual(["two"]);
+
+    const webCursor = hub.noticeEnd;
+    hub.notice.push({ level: "warn", text: "three" });
+    expect(hub.noticesAfter(webCursor).map((n) => n.text)).toEqual(["three"]);
   });
 });
