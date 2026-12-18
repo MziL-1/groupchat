@@ -993,6 +993,113 @@ color: #fff;
   flex-shrink: 0;
 }
 
+/* ---------- clickable question panel ---------- */
+
+.qpanel {
+  margin: 0 12px 8px;
+  padding: 10px 14px 12px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--card);
+  box-shadow: var(--shadow-1);
+  max-height: 42vh;
+  overflow-y: auto;
+}
+
+.qpanel__title {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-dim);
+  margin-bottom: 6px;
+}
+
+.qpanel__block + .qpanel__block {
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px solid var(--border-soft);
+}
+
+.qpanel__header {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--accent);
+  margin-bottom: 2px;
+}
+
+.qpanel__question {
+  font-size: 13.5px;
+  margin-bottom: 6px;
+}
+
+.qpanel__options {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.qpanel__option {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 6px;
+  text-align: left;
+  padding: 7px 10px;
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  background: var(--bg-input);
+  color: var(--text);
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+  transition: border-color var(--fast) var(--ease),
+    background var(--fast) var(--ease);
+}
+
+.qpanel__option:hover {
+  border-color: var(--accent);
+}
+
+.qpanel__option--on {
+  border-color: var(--accent);
+  background: var(--glass-strong);
+}
+
+.qpanel__num {
+  color: var(--text-dim);
+  font-variant-numeric: tabular-nums;
+}
+
+.qpanel__label {
+  font-weight: 500;
+}
+
+.qpanel__desc {
+  flex-basis: 100%;
+  padding-left: 1.6em;
+  color: var(--text-dim);
+  font-size: 12px;
+}
+
+.qpanel__foot {
+  margin-top: 10px;
+}
+
+.qpanel__submit {
+  padding: 6px 14px;
+  border-radius: 9px;
+  border: 1px solid var(--accent);
+  background: var(--accent);
+  color: #fff;
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.qpanel__submit:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
 /* ---------- motion accessibility ---------- */
 
 @media (prefers-reduced-motion: reduce) {

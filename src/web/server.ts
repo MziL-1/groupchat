@@ -298,7 +298,7 @@ export async function startWebServer(
             return `${member.name}:${model?.providerID ?? ""}/${model?.modelID ?? ""}`;
           })
           .join(",");
-        return `${r.id}:${r.name}:${members}`;
+        return `${r.id}:${r.name}:${members}:${r.hub.pendingQuestion ?? ""}`;
       })
       .join("|");
     if (next !== signature) {

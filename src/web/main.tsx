@@ -7,6 +7,8 @@ import { Composer} from "./composer.js";
 import { AddMemberDialog, NewRoomDialog } from "./dialogs.js";
 import { MessageList, type Row } from "./messageList.js";
 import{ Members, type RoomDetail } from "./members.js";
+import { QuestionPanel } from "./questionPanel.js";
+import { parseQuestionBlocks } from "./question.js";
 import { RoomSidebar } from "./rooms.js";
 
 interface State {
@@ -333,6 +335,19 @@ function App() {
       .filter((member) => member.name !== human)
       .map((member) => member.name) ?? [];
 
+  // The pending question's rendered text (the member's latest "❓ 提问" row)
+  // feeds the clickable option panel above the composer.
+  let questionBlocks: ReturnType<typeof parseQuestionBlocks> = null;
+  if (answering !== null) {
+    for (let i = rows.length - 1; i >= 0; i--) {
+      const row = rows[i]!;
+      if (row.kind === "agent" && row.from === answering && row.text.includes("❓ 提问")) {
+        questionBlocks = parseQuestionBlocks(row.text);
+        break;
+      }
+    }
+  }
+
   return (
     <div className="app">
       <RoomSidebar
@@ -349,6 +364,14 @@ function App() {
           <button type="button" className="chat__jump" onClick={jumpToLatest}>
             ↓ 回到最新
 </button>
+        )}
+        {answering !== null && questionBlocks !== null && (
+          <QuestionPanel
+            key={`${answering}:${questionBlocks.length}:${questionBlocks[0]?.question ?? ""}`}
+            member={answering}
+            blocks={questionBlocks}
+            onAnswer={(answer) => void submit(answer)}
+          />
         )}
                 <Composer onSubmit={submit} roster={roster} answering={answering} />
         <div className="composer__hint">

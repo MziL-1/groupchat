@@ -50,6 +50,19 @@ class FakeAdapter implements GroupAdapter {
     this.humanCb = cb;
   }
 
+  /** hub 可选注册的问题已解决回调；测试用 resolveQuestion 触发。 */
+  private questionCb: ((memberName: string) => void) | null = null;
+
+  onQuestionResolved(cb: (memberName: string) => void): void {
+    this.questionCb = cb;
+  }
+
+  /** Simulate the member's question form ending in its own window. */
+  resolveQuestion(): void {
+    if (!this.questionCb) throw new Error("hub never registered an onQuestionResolved callback");
+    this.questionCb(this.name);
+  }
+
   /** Simulate a human typing directly into this member's own window. */
   interject(text: string): void {
     if (!this.humanCb) throw new Error("hub never registered an onHuman callback");
@@ -610,6 +623,40 @@ describe("Hub.answerQuestion", () => {
     const { hub } = setup();
     expect(await hub.answerQuestion("b", "蓝色")).toBe(false);
     expect(hub.notice.some((n) => n.text.includes("不支持群里回答"))).toBe(true);
+  });
+
+  it("clears pendingQuestion when the form ends in the member's own window", () => {
+    const { hub, answering } = setup();
+    hub.agentReply("a", "❓ 提问：选一个");
+    expect(hub.pendingQuestion).toBe("a");
+    answering.resolveQuestion();
+    expect(hub.pendingQuestion).toBeNull();
+    expect(hub.notice.some((n) => n.text.includes("问题已解决"))).toBe(true);
+  });
+
+  it("delivers the message as normal speech when the pending question is already gone", async () => {
+    const history = new History(join(dir, "history.jsonl"));
+    const answering = new AnsweringAdapter("a");
+    // The form is gone when the group tries to answer: adapter reports
+    // resolved (stale state) and returns false.
+    answering.answerQuestion = async () => {
+      answering.resolveQuestion();
+      return false;
+    };
+    const b = new FakeAdapter("b");
+    const hub = new Hub(
+      cfg([A, B, YOU]),
+      { a: answering, b },
+      history,
+      new RoundBudget(5),
+    );
+    hub.agentReply("a", "❓ 提问：选一个");
+    hub.humanSay("@b 已确认，按你的分工建议来");
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(hub.pendingQuestion).toBeNull();
+    // Message is not swallowed: delivered to the addressed member as speech.
+    expect(b.deliveries).toHaveLength(1);
+    expect(b.deliveries[0]!.envelope).toContain("已确认，按你的分工建议来");
   });
 });
 

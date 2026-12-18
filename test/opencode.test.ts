@@ -386,6 +386,41 @@ sessionId: "s-a",
     expect(calls.some((c) => c.url.includes("/form/frm_2/reply"))).toBe(true);
   });
 
+  it("form.replied（成员自己窗口里作答）触发 onQuestionResolved", async () => {
+    const { adapter, fake } = setup([A]);
+    const resolved: string[] = [];
+    adapter.onQuestionResolved((name) => resolved.push(name));
+    await adapter.start();
+
+    fake.push("form.created", {
+      form: {
+        id: "frm_9",
+        sessionID: "s-a",
+        metadata: { kind: "question" },
+        fields: [{ key: "q0", options: [{ value: "红色", label: "红色" }] }],
+      },
+    });
+    fake.push("form.replied", {
+      form: { id: "frm_9", sessionID: "s-a" },
+    });
+    expect(resolved).toEqual(["a"]);
+  });
+
+  it("回投时发现没有待答表单（已在窗口答过）也触发 onQuestionResolved", async () => {
+    const { adapter } = setup([A], {
+      respond: (url) =>
+        url.endsWith("/form")
+          ? new Response(JSON.stringify({ data: [] }), { status: 200 })
+          : new Response(null, { status: 204 }),
+    });
+    const resolved: string[] = [];
+    adapter.onQuestionResolved((name) => resolved.push(name));
+    await adapter.start();
+
+    expect(await adapter.answerQuestion(A, "蓝色")).toBe(false);
+    expect(resolved).toEqual(["a"]);
+  });
+
   it("非question 的工具调用不冲刷、不渲染", async () => {
     const { adapter, fake, replies } = setup();
     await adapter.start();

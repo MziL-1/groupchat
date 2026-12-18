@@ -25,6 +25,12 @@ export interface GroupAdapter {
   onReply(cb: (memberName: string, text: string) => void): void;
   onHuman?(cb: (memberName: string, text: string) => void): void;
   /**
+   * 该成员的 `question` 表单已结束（在它自己的窗口里被回答/关闭，或回投
+   * 时确认已无待答表单）。hub 用它清掉"待回答"状态——否则人类在成员窗口
+   * 里答完后，Web 会一直停在回答模式、后续发言被当成答案投递失败。
+   */
+  onQuestionResolved?(cb: (memberName: string) => void): void;
+  /**
    * 运行时切换该成员下一条投递所用模型（可选能力：缺它的适配器
    * 由 hub 判为“不支持运行时切模型”，不改既有三方法签名）。
    * 只改适配器内部状态、不立即生效——实际钉模动作发生在下一条投递；

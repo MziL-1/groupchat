@@ -220,10 +220,35 @@ export class Hub {
       const from = this.humanName();
       this.append(from, [memberName], text, "human", this.roundNo);
       void this.answerQuestion(memberName, text).then((ok) => {
-        if (ok && this.pendingQuestionMember === memberName) {
-          this.pendingQuestionMember = null;
+        if (ok) {
+          if (this.pendingQuestionMember === memberName) {
+            this.pendingQuestionMember = null;
+          }
+          this.notice.push({ level: "info", text: `已在群聊中回答 ${memberName} 的问题` });
+          return;
         }
-        this.notice.push({ level: ok ? "info" : "warn", text: ok ? `已在群聊中回答 ${memberName} 的问题` : `${memberName} 的问题回答失败；请重新发送答案` });
+        // 待答状态已不在（多半问题已在成员窗口里答过）：不能把这句吞掉，
+        // 清掉过期状态后按普通发言投递。
+        if (this.pendingQuestionMember !== memberName) {
+          this.notice.push({
+            level: "info",
+            text: `${memberName} 已没有待答提问——你这条按普通发言投递`,
+          });
+          const roster = this.roster();
+          const mentions = parseMentions(text, roster);
+          const targets = (mentions.length > 0 ? mentions : roster).filter(
+            (name) => name !== from,
+          );
+          if (mentions.length > 0) {
+            for (const name of targets) this.awaiting.set(name, this.roundNo);
+          }
+          this.deliver(from, targets, mode);
+          return;
+        }
+        this.notice.push({
+          level: "warn",
+          text: `${memberName} 的问题回答失败；请重新发送答案`,
+        });
       });
       return;
     }
@@ -651,6 +676,16 @@ this.budget.openRound();
     // 成员名，让 hub 能把"对该成员的单聊"与群发言区分开（无 @ 的窗口
     // 直发不回投，信封侧靠 metadata.groupchat 区分注入）。
     adapter.onHuman?.((memberName, text) => this.humanSay(text, memberName));
+    // 问题表单在成员自己的窗口里被回答/关闭 → 清掉待回答状态，否则 Web
+    // 会一直停在回答模式，后续发言全被当成答案投递失败。
+    adapter.onQuestionResolved?.((memberName) => {
+      if (this.pendingQuestionMember !== memberName) return;
+      this.pendingQuestionMember = null;
+      this.notice.push({
+        level: "info",
+        text: `✔ ${memberName} 的问题已解决，群聊回答状态已清除`,
+      });
+    });
     void adapter.start().catch((error) => {
       this.warn(`${name} 适配器启动失败: ${errorMessage(error)}`);
     });

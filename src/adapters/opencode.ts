@@ -209,6 +209,8 @@ export class OpenCodeAdapter implements GroupAdapter {
   private conn: { close(): void } | null = null;
   private cb: ((memberName: string, text: string) => void) | null = null;
   private humanCb: ((memberName: string, text: string) => void) | null = null;
+  /** Fired when a member's question form ends (answered/closed elsewhere). */
+  private questionResolvedCb: ((memberName: string) => void) | null = null;
   private stopped = false;
   /** Generation guard: callbacks from a replaced/stopped stream are void. */
   private gen = 0;
@@ -249,9 +251,19 @@ export class OpenCodeAdapter implements GroupAdapter {
     this.cb = cb;
   }
 
-  /** Human typed directly into a member window (no `metadata.groupchat`). */
+/** Human typed directly into a member window (no `metadata.groupchat`). */
   onHuman(cb: (memberName: string, text: string) => void): void {
     this.humanCb = cb;
+  }
+
+  /**
+   * The member's `question` form ended — answered in its own window
+   * (`form.replied`/`form.deleted`) or found already gone when the group
+   * tried to answer. The hub clears its pending-question state so the Web
+   * stops routing every plain message as an answer.
+   */
+  onQuestionResolved(cb: (memberName: string) => void): void {
+    this.questionResolvedCb = cb;
   }
 
   /**
@@ -542,7 +554,13 @@ export class OpenCodeAdapter implements GroupAdapter {
           break;
         }
       }
-       if (!pending) return false;
+       if (!pending) {
+        // The form is gone — answered (or closed) somewhere other than
+        // the group. Tell the hub so it stops treating plain messages as
+        // answers to a question that no longer exists.
+        this.questionResolvedCb?.(member.name);
+        return false;
+      }
     }
     const res = await this.fetchFn(
       `${this.baseUrl}/api/session/${sid}/form/${pending.id}/reply`,
@@ -555,6 +573,7 @@ export class OpenCodeAdapter implements GroupAdapter {
     if (!res.ok) {
       if (res.status === 404 || res.status === 409) {
         this.questionForms.delete(sid);
+        this.questionResolvedCb?.(member.name);
         return false;
       }
       return false;
@@ -712,7 +731,14 @@ export class OpenCodeAdapter implements GroupAdapter {
       const formId = str(isRecord(body.form) ? body.form.id : body.id);
       if (formId) {
         for (const [key, form] of this.questionForms) {
-          if (form.id === formId) this.questionForms.delete(key);
+          if (form.id === formId) {
+            this.questionForms.delete(key);
+            // Answered/closed in the member's own window:the hub must
+            // drop its pending-question state or the Web keeps routing
+            // every plain human message as an answer to this form.
+            const member = this.bySession.get(key);
+            if (member) this.questionResolvedCb?.(member.name);
+          }
         }
       }
       return;
