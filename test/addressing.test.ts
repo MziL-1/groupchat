@@ -8,6 +8,8 @@ const RULE_2 = "2. 回应开头写清你要 @谁；没人点名你就不必回�
 const RULE_3 = "3. 需要改文件时小步提交，用 git 解决与他人的冲突。";
 const RULE_4 =
   "4. 回复前自查：若只是确认对方上一条（收到/已完成/一致）且没有新信息，就不要再回——确认最多一来一回。";
+const RULE_5 =
+  "5. 开动前先和群里成员沟通好、做好分工：任务重就分工协作，任务轻就交给一个人做。";
 
 function makeCfg(contextHistoryCount = 10): GroupConfig {
   return {
@@ -96,6 +98,7 @@ expect(envelope).toContain(RULE_1);
     expect(envelope).toContain(RULE_3);
     // 互认循环的提示层防线（M4）：与 hub 的程序化熔断互补
     expect(envelope).toContain(RULE_4);
+    expect(envelope).toContain(RULE_5);
     expect(envelope).toContain("alice: first");
     expect(envelope).toContain("bob: second");
   });
