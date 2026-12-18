@@ -14,6 +14,8 @@ export interface Row {
   round?: number | null;
   /** True when this reply answers a round the group already left (M1). */
   late?: boolean;
+  /** Retracted by the human — shown as a placeholder, excluded from envelopes. */
+  retracted?: boolean;
   images?: Array<{ name: string; mimeType: string; data: string }>;
 }
 
@@ -61,7 +63,15 @@ function systemRow(row: Row, index: number): React.ReactNode {
  * it is how a reply that belongs to an earlier round reads as late
  * instead of as an answer to whatever the group is discussing now.
  */
-export function MessageList({ rows, human }: { rows: Row[]; human: string }) {
+export function MessageList({
+  rows,
+  human,
+  onRetract,
+}: {
+  rows: Row[];
+  human: string;
+  onRetract?: (id: string) => void;
+}) {
     if (rows.length === 0) {
     return <p className="messages__empty">还没有消息，说点什么吧</p>;
   }
@@ -90,8 +100,24 @@ export function MessageList({ rows, human }: { rows: Row[]; human: string }) {
                                 {round !== null && (
                   <span className="msg__round msg__round--bubble">{round}</span>
                 )}
-                {row.text}
-                {row.images?.map((image, index) => <img key={`${image.name}-${index}`} className="msg__image" src={image.data} alt={image.name} />)}
+                {row.retracted ? (
+                  <span className="msg__retracted">已撤回</span>
+                ) : (
+                  <>
+                    {row.text}
+                    {row.images?.map((image, index) => <img key={`${image.name}-${index}`} className="msg__image" src={image.data} alt={image.name} />)}
+                    {row.id !== undefined && onRetract !== undefined && (
+                      <button
+                        type="button"
+                        className="msg__retract"
+                        title="撤回这条消息"
+                        onClick={() => onRetract(row.id!)}
+                      >
+                        撤回
+                      </button>
+                    )}
+                  </>
+                )}
                 {time !== null && (
                   <span className="msg__time msg__time--bubble">{time}</span>
                 )}
@@ -137,9 +163,15 @@ export function MessageList({ rows, human }: { rows: Row[]; human: string }) {
                 </div>
               )}
               <div className="msg__body">
-                <Markdown text={row.text} />
-                {row.images?.map((image, index) => <img key={`${image.name}-${index}`} className="msg__image" src={image.data} alt={image.name} />)}
-</div>
+                {row.retracted ? (
+                  <span className="msg__retracted">已撤回</span>
+                ) : (
+                  <>
+                    <Markdown text={row.text} />
+                    {row.images?.map((image, index) => <img key={`${image.name}-${index}`} className="msg__image" src={image.data} alt={image.name} />)}
+                  </>
+                )}
+              </div>
             </div>
           </div>
         );

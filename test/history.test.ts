@@ -131,4 +131,22 @@ describe("History", () => {
     expect(history.all().map((m) => m.id)).toEqual(["1", "2"]);
     expect(history.all().map((m) => m.id)).toEqual(["1", "2"]);
   });
+
+  it("retract marks a message retracted and persists across instances", () => {
+    const file = join(dir, "history.jsonl");
+    const history = new History(file);
+    history.append(msg("1", "one"));
+    history.append(msg("2", "two"));
+
+    expect(history.retract("1")).toBe(true);
+    expect(history.retract("1")).toBe(false); // already retracted
+    expect(history.retract("missing")).toBe(false);
+    expect(history.all().find((m) => m.id === "1")!.retracted).toBe(true);
+    expect(history.all().find((m) => m.id === "2")!.retracted).toBeUndefined();
+
+    // persisted: a fresh reader sees the flag
+    const reopened = new History(file);
+    expect(reopened.all().find((m) => m.id === "1")!.retracted).toBe(true);
+    expect(reopened.all().find((m) => m.id === "2")!.retracted).toBeUndefined();
+  });
 });

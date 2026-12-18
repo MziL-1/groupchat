@@ -228,7 +228,10 @@ export async function startWebServer(
     }
   }
   const clients = new Set<ServerResponse>();
-  const cursors = new Map<string, { messages: number; notices: number }>();
+  const cursors = new Map<
+    string,
+    { messages: number; notices: number; retracted: Set<string> }
+  >();
   let signature = "";
 
   const broadcast = (payload: ServerEvent): void => {
@@ -267,9 +270,13 @@ export async function startWebServer(
     // its history arrives over REST, notas a broadcast flood.
     for (const runtime of env.runtimes) {
       if (cursors.has(runtime.id)) continue;
+      const initial = runtime.history.all();
       cursors.set(runtime.id, {
-        messages: runtime.history.all().length,
+        messages: initial.length,
         notices: runtime.hub.noticeEnd,
+        retracted: new Set(
+          initial.filter((m) => m.retracted).map((m) => m.id),
+        ),
       });
     }
 
@@ -286,6 +293,12 @@ export async function startWebServer(
       }
       if (notices.length >0) {
         broadcast({ type: "notice", roomId: runtime.id, notices });
+      }
+      for (const message of messages) {
+        if (message.retracted && !cursor.retracted.has(message.id)) {
+          cursor.retracted.add(message.id);
+          broadcast({ type: "retract", roomId: runtime.id, id: message.id });
+        }
       }
     }
 
@@ -365,7 +378,7 @@ export async function startWebServer(
       return;
 }
 
-    const roomMatch = /^\/api\/room\/([^/]+)(?:\/(message))?$/.exec(path);
+    const roomMatch = /^\/api\/room\/([^/]+)(?:\/(message|retract))?$/.exec(path);
     if (roomMatch) {
       const target = room(roomMatch[1]!);
       if (!target) {
@@ -409,6 +422,22 @@ export async function startWebServer(
               : await result;
 
         sendJson(res, 200, { echo, roomId: switched() });
+        return;
+      }
+
+      if (req.method === "POST" && roomMatch[2] === "retract") {
+        const body = await readBody(req);
+        const id = isRecord(body) && typeof body.id === "string" ? body.id : "";
+        if (id === "") {
+          sendJson(res, 400, { error: 'missing "id"' });
+          return;
+        }
+        const ok = target.hub.retract(id);
+        sendJson(
+          res,
+          ok ? 200 : 404,
+          ok ? { ok: true } : { error: "message not found or not retractable" },
+        );
         return;
       }
     }

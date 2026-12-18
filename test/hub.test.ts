@@ -63,6 +63,19 @@ class FakeAdapter implements GroupAdapter {
     this.questionCb(this.name);
   }
 
+  /** hub 可选注册的撤回回调；测试用 revert 触发。 */
+  private revertCb: ((memberName: string) => void) | null = null;
+
+  onRevert(cb: (memberName: string) => void): void {
+    this.revertCb = cb;
+  }
+
+  /** Simulate the member's OpenCode session reverting a message. */
+  revert(): void {
+    if (!this.revertCb) throw new Error("hub never registered an onRevert callback");
+    this.revertCb(this.name);
+  }
+
   /** Simulate a human typing directly into this member's own window. */
   interject(text: string): void {
     if (!this.humanCb) throw new Error("hub never registered an onHuman callback");
@@ -813,6 +826,57 @@ describe("Hub late replies (M1)", () => {
     expect(env.indexOf("⚠ 迟到消息")).toBeGreaterThan(
       env.indexOf("最近消息:"),
     );
+  });
+});
+
+describe("Hub.retract (web 撤回 / OpenCode /undo)", () => {
+  it("retracting the latest human message rolls back the round so a resend reuses it", () => {
+    const { hub, history } = makeHub(cfg([A, B, YOU]));
+    const round = hub.humanSay("第一轮");
+    expect(round).toBe(1);
+    const id = history.all().at(-1)!.id;
+
+    expect(hub.retract(id)).toBe(true);
+    expect(history.all().at(-1)!.retracted).toBe(true);
+    // 重新发送仍落在同一轮
+    expect(hub.humanSay("第一轮（重发）")).toBe(1);
+  });
+
+  it("retracting an older message leaves the current round alone", () => {
+    const { hub, history } = makeHub(cfg([A, B, YOU]));
+    hub.humanSay("第一轮");
+    const firstId = history.all().at(-1)!.id;
+    hub.humanSay("第二轮");
+    expect(hub.retract(firstId)).toBe(true);
+    expect(hub.humanSay("第三轮")).toBe(3);
+  });
+
+  it("a retracted message is excluded from later envelopes", () => {
+    const config = cfg([A, B, YOU]);
+    const { hub, history } = makeHub(config);
+    hub.humanSay("第一轮");
+    const id = history.all().at(-1)!.id;
+    hub.retract(id);
+    // A fresh hub (no per-member cursor) falls back to the full window.
+    const freshA = new FakeAdapter("a");
+    const freshB = new FakeAdapter("b");
+    const fresh = new Hub(
+      config,
+      { a: freshA, b: freshB },
+      history,
+      new RoundBudget(5),
+    );
+    fresh.humanSay("第二轮");
+    const envelope = freshA.deliveries.at(-1)!.envelope;
+    expect(envelope).not.toContain("第一轮");
+    expect(envelope).toContain("第二轮");
+  });
+
+  it("an OpenCode revert retracts the latest human message involving that member", () => {
+    const { hub, fakes, history } = makeHub(cfg([A, B, YOU]));
+    hub.humanSay("第一轮");
+    fakes.get("a")!.revert();
+    expect(history.all().at(-1)!.retracted).toBe(true);
   });
 });
 

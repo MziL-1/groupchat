@@ -321,6 +321,19 @@ const body = (await (await fetch(base + "/api/state")).json()) as any;
     }
   });
 
+  it("retracts a human message via POST /api/room/:id/retract", async () => {
+    const hub = env.runtimes[0]!.hub;
+    hub.humanSay("要撤回的消息");
+    const id = env.runtimes[0]!.history.all().at(-1)!.id;
+
+    const res = await post(`/api/room/${DEFAULT_ROOM_ID}/retract`, { id });
+    expect(res.status).toBe(200);
+    expect(env.runtimes[0]!.history.all().at(-1)!.retracted).toBe(true);
+
+    const again = await post(`/api/room/${DEFAULT_ROOM_ID}/retract`, { id });
+    expect(again.status).toBe(404);
+  });
+
   it("plain speech reaches the hub and comes back over SSE", async () => {
     const stream = collect(`${base}/api/events`, 700);
     await sleep(150);

@@ -1494,4 +1494,47 @@ describe("adapter round tagging (inbox.delivered)", () => {
     expect(replies[0]![1]).toBe("@b [R2] 我自己带了");
     await adapter.stop();
   });
+
+  it("window-typed inbox.enqueued tags the opened round so the reply echoes [Rn]", async () => {
+    const { adapter, fake, replies } = setup();
+    adapter.onHuman(() => 7);
+    await adapter.start();
+
+    fake.push("session.inbox.enqueued", {
+      sessionID: "s-a",
+      inboxID: "in-window-1",
+      item: { type: "user", payload: { text: "窗口直发" } },
+    });
+    fake.push("session.inbox.delivered", {
+      sessionID: "s-a",
+      inboxID: "in-window-1",
+    });
+    fake.push("session.text.delta", {
+      sessionID: "s-a",
+      messageId: "m1",
+      text: "收到",
+    });
+    fake.push("session.step.ended", { sessionID: "s-a", messageId: "m1" });
+    expect(replies).toEqual([["a", "[R7] 收到"]]);
+    await adapter.stop();
+  });
+
+  it("session.revert.committed fires onRevert once for a staged+committed pair", async () => {
+    const { adapter, fake } = setup();
+    const reverted: string[] = [];
+    adapter.onRevert((name) => reverted.push(name));
+    await adapter.start();
+
+    fake.push("session.revert.staged", {
+      sessionID: "s-a",
+      revert: { messageID: "m1" },
+    });
+    fake.push("session.revert.committed", { sessionID: "s-a", to: "m1" });
+    expect(reverted).toEqual(["a"]);
+
+    // A second undo (different boundary) fires again.
+    fake.push("session.revert.committed", { sessionID: "s-a", to: "m2" });
+    expect(reverted).toEqual(["a", "a"]);
+    await adapter.stop();
+  });
 });

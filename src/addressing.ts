@@ -133,7 +133,8 @@ export function buildEnvelope(
       : Math.max(windowStart, Math.min(opts.since, history.length));
   // Late replies stay in history for the human UI but never re-enter an
   // agent's fresh context: they answer a round the group already left.
-  const recent = history.slice(start).filter((m) => !m.late);
+  // Retracted messages are excluded too — nobody should answer them.
+  const recent = history.slice(start).filter((m) => !m.late && !m.retracted);
 
   const header =
     opts.round === undefined || opts.round === null

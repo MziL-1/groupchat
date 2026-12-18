@@ -47,6 +47,7 @@ function toRow(message: {
   ts?: number;
   round?: number | null;
   late?: boolean;
+  retracted?: boolean;
   images?: Array<{ name: string; mimeType: string; data: string }>;
 }): Row {
   return {
@@ -57,6 +58,7 @@ function toRow(message: {
     ts: message.ts,
     round: message.round,
     late: message.late,
+    retracted: message.retracted,
     images: message.images,
   };
 }
@@ -158,6 +160,15 @@ function App() {
           const freshAdded = fresh.filter((m) => !have.has(m.id)).map(toRow);
           return freshAdded.length === 0 ? prev : [...prev, ...freshAdded];
         });
+        return;
+      }
+
+      if (payload.type === "retract") {
+        setRows((prev) =>
+          prev.map((row) =>
+            row.id === payload.id ? { ...row, retracted: true } : row,
+          ),
+        );
         return;
       }
 
@@ -318,6 +329,31 @@ function App() {
     }
   }, [fetchDetail]);
 
+  const retract = useCallback(async (id: string): Promise<void> => {
+    const roomId = activeRef.current;
+    if (roomId === "") return;
+    try {
+      await request<{ ok: boolean }>(
+        `/api/room/${encodeURIComponent(roomId)}/retract`,
+        {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ id }),
+        },
+      );
+      setRows((prev) =>
+        prev.map((row) =>
+          row.id === id ? { ...row, retracted: true } : row,
+        ),
+      );
+    } catch (e) {
+      setRows((prev) => [
+        ...prev,
+        { kind: "system", text: `撤回失败：${reason(e)}`, ts: Date.now() },
+      ]);
+    }
+  }, []);
+
   if (error !== null) {
     return (
       <div className="app">
@@ -358,7 +394,7 @@ function App() {
       />
       <div className="chat">
         <div className="messages"ref={scroller} onScroll={onScroll}>
-          <MessageList rows={rows} human={human} />
+          <MessageList rows={rows} human={human} onRetract={(id) => void retract(id)} />
         </div>
         {!following && (
           <button type="button" className="chat__jump" onClick={jumpToLatest}>

@@ -23,7 +23,17 @@ export interface GroupAdapter {
     images?: GroupMessage["images"],
   ): Promise<void>;
   onReply(cb: (memberName: string, text: string) => void): void;
-  onHuman?(cb: (memberName: string, text: string) => void): void;
+  /**
+   * Human speech observed in a member's own window. Returning the round
+   * number opened by the hub lets the adapter tag that inbox item so the
+   * member's reply echoes the exact `[Rn]`.
+   */
+  onHuman?(cb: (memberName: string, text: string) => number | void): void;
+  /**
+   * The member's OpenCode session reverted a message (`/undo`). The hub
+   * retracts the matching human message in the group history.
+   */
+  onRevert?(cb: (memberName: string) => void): void;
   /**
    * 该成员的 `question` 表单已结束（在它自己的窗口里被回答/关闭，或回投
    * 时确认已无待答表单）。hub 用它清掉"待回答"状态——否则人类在成员窗口

@@ -202,7 +202,7 @@ export class Hub {
     source?: string,
     mode: "queue" | "steer" = "steer",
     images?: GroupMessage["images"],
-  ): void {
+  ): number {
     // 人类发言即复位循环熔断：清窗、恢复投递（若曾熔断，告知一声）。
     this.loopWindow.length = 0;
     if (this.loopPaused) {
@@ -250,7 +250,7 @@ export class Hub {
           text: `${memberName} 的问题回答失败；请重新发送答案`,
         });
       });
-      return;
+      return this.roundNo;
     }
 this.budget.openRound();
     this.roundNo++;
@@ -278,6 +278,49 @@ this.budget.openRound();
     // `/queue @x …` opts into mode=queue for a task that must finish intact.
     this.deliver(from, targets, mode, images);
     this.reportLagging();
+    return this.roundNo;
+  }
+
+  /**
+   * Retract one human message (web "撤回" button or OpenCode `/undo`
+   * revert). The row stays in history with `retracted: true` for the UI,
+   * but is excluded from future envelopes. If the message opened the
+   * current round, the round counter rolls back so a resend reuses the
+   * same round number instead of becoming a brand-new round.
+   */
+  retract(messageId: string): boolean {
+    const all = this.history.all();
+    const target = all.find((m) => m.id === messageId);
+    if (!target || target.kind !== "human" || target.retracted) return false;
+    if (!this.history.retract(messageId)) return false;
+    if (target.round !== null && target.round === this.roundNo) {
+      this.roundNo -= 1;
+      for (const [name, round] of this.awaiting) {
+        if (round === target.round) this.awaiting.delete(name);
+      }
+    }
+    this.notice.push({ level: "info", text: "↩ 已撤回一条消息" });
+    return true;
+  }
+
+  /**
+   * A member's OpenCode session reverted (via `/undo`): retract the most
+   * recent human message that had been delivered to that member's window
+   * (or typed there), so the group chat mirrors the revert.
+   */
+  private handleRevert(memberName: string): void {
+    const all = this.history.all();
+    for (let i = all.length - 1; i >= 0; i--) {
+      const message = all[i]!;
+      if (
+        message.kind === "human" &&
+        !message.retracted &&
+        message.to.includes(memberName)
+      ) {
+        this.retract(message.id);
+        return;
+      }
+    }
   }
 
   /**
@@ -686,6 +729,8 @@ this.budget.openRound();
         text: `✔ ${memberName} 的问题已解决，群聊回答状态已清除`,
       });
     });
+    // OpenCode 窗口里 /undo 回退消息：把群聊里对应的那条人类消息也标为已撤回。
+    adapter.onRevert?.((memberName) => this.handleRevert(memberName));
     void adapter.start().catch((error) => {
       this.warn(`${name} 适配器启动失败: ${errorMessage(error)}`);
     });

@@ -4,6 +4,7 @@ import {
   fstatSync,
   openSync,
   readSync,
+  writeFileSync,
 } from "node:fs";
 import { DEFAULT_ROOM_ID } from "./types.js";
 
@@ -22,6 +23,12 @@ export interface GroupMessage {
    * envelopes so it cannot drag other agents back to an old topic.
    */
   late?: boolean;
+  /**
+   * Retracted by the human (web retract button or an OpenCode `/undo`
+   * revert). Stays in history for the UI's "已撤回" placeholder, but is
+   * excluded from envelopes so nobody answers a retracted message.
+   */
+  retracted?: boolean;
 }
 
 /**
@@ -59,6 +66,25 @@ export class History {
       return all;
     }
     return all.slice(all.length - n);
+  }
+
+  /**
+   * Mark one message retracted and persist the change by rewriting the
+   * JSONL file (the only mutation besides append). Returns false when the
+   * id is unknown or already retracted. The reader cache is reset so the
+   * next `all()` sees the rewritten file.
+   */
+  retract(id: string): boolean {
+    this.pull();
+    const index = this.messages.findIndex((m) => m.id === id);
+    if (index === -1) return false;
+    const current = this.messages[index]!;
+    if (current.retracted) return false;
+    this.messages[index] = { ...current, retracted: true };
+    const content = `${this.messages.map((m) => JSON.stringify(m)).join("\n")}\n`;
+    writeFileSync(this.file, content, "utf8");
+    this.offset = Buffer.byteLength(content, "utf8");
+    return true;
   }
 
   all(): GroupMessage[] {

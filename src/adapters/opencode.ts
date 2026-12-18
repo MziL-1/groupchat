@@ -208,9 +208,13 @@ export class OpenCodeAdapter implements GroupAdapter {
   private readonly stuckMs: number;
   private conn: { close(): void } | null = null;
   private cb: ((memberName: string, text: string) => void) | null = null;
-  private humanCb: ((memberName: string, text: string) => void) | null = null;
+  private humanCb: ((memberName: string, text: string) => number | void) | null = null;
   /** Fired when a member's question form ends (answered/closed elsewhere). */
   private questionResolvedCb: ((memberName: string) => void) | null = null;
+  /** Fired when the session reverted a message (`/undo`). */
+  private revertCb: ((memberName: string) => void) | null = null;
+  /** Last handled revert boundary per session — dedupes staged+committed. */
+  private readonly lastRevertId = new Map<string, string>();
   private stopped = false;
   /** Generation guard: callbacks from a replaced/stopped stream are void. */
   private gen = 0;
@@ -251,9 +255,14 @@ export class OpenCodeAdapter implements GroupAdapter {
     this.cb = cb;
   }
 
-/** Human typed directly into a member window (no `metadata.groupchat`). */
-  onHuman(cb: (memberName: string, text: string) => void): void {
+  /** Human typed directly into a member window (no `metadata.groupchat`). */
+  onHuman(cb: (memberName: string, text: string) => number | void): void {
     this.humanCb = cb;
+  }
+
+  /** The session reverted a message (`/undo`) — hub retracts the group row. */
+  onRevert(cb: (memberName: string) => void): void {
+    this.revertCb = cb;
   }
 
   /**
@@ -833,6 +842,23 @@ export class OpenCodeAdapter implements GroupAdapter {
       case "session.execution.interrupted":
         this.replies.clearPending(sid); // 失败的在途文本不许流入下一轮
         return;
+      case "session.revert.staged":
+      case "session.revert.committed": {
+        // OpenCode `/undo` reverted the session. Dedupe the staged→committed
+        // pair by the boundary message id, then let the hub retract the
+        // matching group message.
+        const revert = isRecord(body.revert) ? body.revert : null;
+        const revertId = str(revert?.messageID) ?? str(body.to);
+        if (revertId !== undefined && this.lastRevertId.get(sid) === revertId) {
+          return;
+        }
+        if (revertId !== undefined) this.lastRevertId.set(sid, revertId);
+        this.revertCb?.(member.name);
+        return;
+      }
+      case "session.revert.cleared":
+        this.lastRevertId.delete(sid);
+        return;
       case "session.inbox.enqueued": {
         const item = body.item ?? data.item;
         if (!isRecord(item) || item.type !== "user") return;
@@ -848,7 +874,12 @@ export class OpenCodeAdapter implements GroupAdapter {
           if (this.seenInbox.has(inboxId)) return;
           rememberBounded(this.seenInbox, inboxId);
         }
-        this.humanCb?.(member.name, text);
+        const round = this.humanCb?.(member.name, text);
+        // Window-typed speech opens a round too: tag its inbox item so the
+        // reply echoes the exact [Rn] instead of falling back to the heuristic.
+        if (inboxId && typeof round === "number") {
+          this.replies.tagDelivery(inboxId, round);
+        }
         return;
       }
       default:

@@ -241,6 +241,32 @@ body {
   color: rgb(255 255 255 / 68%);
 }
 
+.msg__retract {
+  margin-left: 8px;
+  padding: 1px 6px;
+  border: 1px solid rgb(255 255 255 / 45%);
+  border-radius: 6px;
+  background: transparent;
+  color: rgb(255 255 255 / 80%);
+  font: inherit;
+  font-size: 11px;
+  cursor: pointer;
+  opacity: 0.65;
+  transition: opacity var(--fast) var(--ease),
+    border-color var(--fast) var(--ease);
+}
+
+.msg__retract:hover {
+  opacity: 1;
+  border-color: #fff;
+}
+
+.msg__retracted {
+  color: var(--text-dim);
+  font-style: italic;
+  opacity: 0.75;
+}
+
 .msg--human.msg--grouped .msg__time--bubble {
   display: none;
 }

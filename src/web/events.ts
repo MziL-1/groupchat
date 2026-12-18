@@ -19,4 +19,5 @@ export interface Notice {
 export type ServerEvent =
   | { type: "rows"; roomId: string; rows: GroupMessage[] }
   | { type: "notice"; roomId: string; notices: Notice[] }
+  | { type: "retract"; roomId: string; id: string }
   | { type: "rooms"; rooms: RoomInfo[] };
