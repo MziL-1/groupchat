@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { buildEnvelope, parseMentions } from "./addressing.js";
 import type { GroupAdapter } from "./adapters/adapter.js";
 import type { GroupMessage, History } from "./history.js";
+import { detectLoop, WINDOW_CAP, type LoopEntry } from "./loopGuard.js";
 import type { Memory } from "./memory.js";
 import { RoundBudget } from "./rounds.js";
 import type { GroupConfig, Member, ModelRef } from "./types.js";
@@ -90,6 +91,17 @@ export class Hub {
   private readonly awaiting = new Map<string, number>();
   /** Most recently surfaced OpenCode question; a human's next plain message answers it. */
   private pendingQuestionMember: string | null = null;
+  /**
+   *互认循环检测窗口（M4）：自上次人类发言以来的 agent→agent 消息，
+   * 只收带投递目标的（不带目标的消息投不出去，喂不活循环）。
+   * `humanSay` 清窗——人类话语是天然的复位点。
+   */
+  private readonly loopWindow: LoopEntry[] = [];
+  /**
+   * 循环熔断开关：触发后 agent→agent 投递暂停（历史照记、UI 照显、
+   * 不计预算），直到人类发言或 `/resume` 复位。
+   */
+  private loopPaused = false;
   /**
    * Active `/task` mode: agents relay to their peers on every reply until a
    * hard step cap, with a progress notice every `reportEvery` steps.
@@ -191,6 +203,15 @@ export class Hub {
     mode: "queue" | "steer" = "steer",
     images?: GroupMessage["images"],
   ): void {
+    // 人类发言即复位循环熔断：清窗、恢复投递（若曾熔断，告知一声）。
+    this.loopWindow.length = 0;
+    if (this.loopPaused) {
+      this.loopPaused = false;
+      this.notice.push({
+        level: "info",
+        text: "▶ 已恢复 agent→agent 投递（人类发言复位循环熔断）",
+      });
+    }
     if (!source && !images?.length && this.pendingQuestionMember && !text.startsWith("/")) {
       const memberName = this.pendingQuestionMember;
       this.budget.openRound();
@@ -332,6 +353,33 @@ this.budget.openRound();
     }
 
     if (targets.length === 0) return;
+
+    // M4 循环熔断（loopGuard）：只在任务外检测——/task 有 12 步硬上限，
+    // 且任务进度播报（数字剥掉后高度相似）会误判。命中后本条照常入历史
+    // （上面已 append），但不投递、不计预算；熔断期间到达的"迟到一跳"
+    // 同样只入历史——循环是投递喂出来的，掐断链路循环就停。
+    if (this.task === null) {
+      if (this.loopPaused) {
+        this.suppressForLoop(memberName, targets, round);
+        return;
+      }
+      this.loopWindow.push({ from: memberName, to: targets, text: body });
+      if (this.loopWindow.length > WINDOW_CAP) this.loopWindow.shift();
+      const verdict = detectLoop(this.loopWindow);
+      if (verdict.triggered) {
+        this.loopPaused = true;
+        this.notice.push({
+          level: "warn",
+          text:
+            `🛑 检测到疑似互认循环（末 5 条中 ≥4 条为确认类话语；最高相似度 ` +
+            `${verdict.similarity.toFixed(2)}；涉及 ${verdict.members.join("、")}）：` +
+            "本条已入历史未投递，agent→agent 投递已暂停；人类发言或 /resume 恢复",
+        });
+        this.suppressForLoop(memberName, targets, round);
+        return;
+      }
+    }
+
     // Advisory cap only: delivery always proceeds (the old hard stop refused
     // until a human spoke, which froze autonomous runs).
     this.budget.charge();
@@ -343,6 +391,48 @@ this.budget.openRound();
       });
     }
     this.deliver(memberName, targets, "queue");
+  }
+
+  /**
+   * 熔断命中后的收尾：撤掉本条刚挂上的"掉队"标记——消息没投出去，
+   * 不能让被点名者永远等一个到不了的问题——并给发言者回执说明原因
+   * 与恢复方式（D3 同款：回执失败被吞，面板已有 notice）。
+   */
+  private suppressForLoop(
+    memberName: string,
+    targets: string[],
+    round: number | null,
+  ): void {
+    if (round !== null) {
+      for (const name of targets) {
+        if (this.awaiting.get(name) === round) this.awaiting.delete(name);
+      }
+    }
+    this.receipt(
+      memberName,
+      `[GroupChat] 互认循环熔断：你这条已记入群历史，但未投递给 ${targets.join("、")}。` +
+        "后续 agent→agent 投递已暂停，等人类发言或 /resume 恢复。",
+    );
+  }
+
+  /**
+   * 手动复位循环熔断（`/resume`）：恢复 agent→agent 投递并清窗。
+   * 返回 false 表示当前没有熔断（幂等，重复调用无副作用）。
+   */
+  resumeLoopGuard(): boolean {
+    if (!this.loopPaused) return false;
+    this.loopPaused = false;
+    this.loopWindow.length = 0;
+    this.notice.push({
+      level: "info",
+      text: "▶ 已恢复 agent→agent 投递（/resume 手动复位）",
+    });
+    return true;
+  }
+
+  /** 循环熔断是否正在拦投递（`/status`、测试用）。 */
+  get loopGuardPaused(): boolean {
+    return this.loopPaused;
   }
 
   /**

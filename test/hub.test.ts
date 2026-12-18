@@ -876,3 +876,109 @@ describe("Hub.interrupt", () => {
     expect(hub.notice.some((n) => n.text.includes("不支持中断"))).toBe(true);
   });
 });
+
+describe("Hub 互认循环熔断（M4 loopGuard）", () => {
+  /** 末5 条两人往返的确认话语——触发检测的最短样本。 */
+  function fireLoop(hub: Hub): void {
+    hub.humanSay("开工");
+    hub.agentReply("a", "[R1] @b 收到，已确认，无新事项");
+    hub.agentReply("b", "@a 收到，确认无新事项");
+    hub.agentReply("a", "@b 已确认，收到，无新事项");
+    hub.agentReply("b", "@a 确认收到，无新事项");
+    hub.agentReply("a", "@b 收到已确认无新事项");
+  }
+
+  it("第 5 条确认消息触发熔断：入历史、不投递、不计预算、推 notice、给回执", () => {
+    const { hub, fakes } = makeHub(cfg([A, B, YOU]));
+    hub.humanSay("开工");
+    hub.agentReply("a", "[R1] @b 收到，已确认，无新事项");
+    hub.agentReply("b", "@a 收到，确认无新事项");
+    hub.agentReply("a", "@b已确认，收到，无新事项");
+    hub.agentReply("b", "@a 确认收到，无新事项");
+
+    const toB = fakes.get("b")!.deliveries.length;
+    hub.agentReply("a", "@b 收到已确认无新事项"); // 第 5 条 → 触发
+
+    expect(hub.loopGuardPaused).toBe(true);
+    expect(fakes.get("b")!.deliveries.length).toBe(toB); // 触发那条没投给 b
+    expect(hub.history.all()).toHaveLength(6); // 历史照记：1 human + 5 agent
+    const notice = hub.notice.find((n) => n.text.includes("互认循环"));
+    expect(notice?.text).toContain("a、b"); // 证据：涉及成员
+    expect(hub.budget.state().used).toBe(4); // 只给已投递的 4 条计预算
+    expect(fakes.get("a")!.deliveries.at(-1)!.envelope).toContain("熔断"); // 回执
+  });
+
+  it("熔断期间的迟到一跳：入历史、不投递、给发言者回执", () => {
+    const { hub, fakes } = makeHub(cfg([A, B, YOU]));
+    fireLoop(hub);
+    expect(hub.loopGuardPaused).toBe(true);
+
+    const toA = fakes.get("a")!.deliveries.length;
+    hub.agentReply("b", "@a 收到，已确认"); // 迟到一跳
+
+    expect(fakes.get("a")!.deliveries.length).toBe(toA); // 没投给 a
+    expect(hub.history.all()).toHaveLength(7); // 照记
+    expect(fakes.get("b")!.deliveries.at(-1)!.envelope).toContain("熔断");
+  });
+
+  it("人类发言复位：清熔断清窗、推恢复 notice、投递恢复", () => {
+    const { hub, fakes } = makeHub(cfg([A, B, YOU]));
+    fireLoop(hub);
+    expect(hub.loopGuardPaused).toBe(true);
+
+    hub.humanSay("大家停一下");
+
+    expect(hub.loopGuardPaused).toBe(false);
+    expect(hub.notice.some((n) => n.text.includes("人类发言复位"))).toBe(true);
+    // 触发时撤掉的"掉队"标记没有留下误报
+    expect(hub.notice.some((n) => n.text.includes("还在等"))).toBe(false);
+
+        const toB = fakes.get("b")!.deliveries.length;
+    hub.agentReply("a", "@b 我改完了签名检查，你接着看粘贴逻辑");
+    expect(fakes.get("b")!.deliveries.length).toBe(toB + 1);
+  });
+
+  it("/resume 手动复位（幂等），复位后投递恢复", () => {
+    const { hub, fakes } = makeHub(cfg([A, B, YOU]));
+    fireLoop(hub);
+    expect(hub.loopGuardPaused).toBe(true);
+
+    expect(hub.resumeLoopGuard()).toBe(true);
+    expect(hub.loopGuardPaused).toBe(false);
+    expect(hub.notice.some((n) => n.text.includes("/resume"))).toBe(true);
+    expect(hub.resumeLoopGuard()).toBe(false); // 幂等：没熔断时返回 false
+
+    const toB = fakes.get("b")!.deliveries.length;
+    hub.agentReply("a", "@b 换个话题：门禁还差哪几类形状");
+    expect(fakes.get("b")!.deliveries.length).toBe(toB + 1);
+  });
+
+  it("内容各不相同的正常协作不触发", () => {
+    const { hub, fakes } = makeHub(cfg([A, B, YOU]));
+    hub.humanSay("开工");
+    hub.agentReply("a", "@b 我看了 server.ts 的房间签名逻辑");
+    hub.agentReply("b", "@a 我改完 composer 的粘贴处理");
+    hub.agentReply("a", "@b 我补了 web.test 的图片用例");
+    hub.agentReply("b", "@a 我跑构建，你看 style.css");
+    hub.agentReply("a", "@b 构建过了，我再扫一遍门禁");
+
+    expect(hub.loopGuardPaused).toBe(false);
+    expect(hub.notice.some((n) => n.text.includes("互认循环"))).toBe(false);
+    expect(fakes.get("b")!.deliveries).toHaveLength(4); // 开工 + 3 条点名
+  });
+
+  it("/task 运行中不检测（12 步硬上限已兜底），确认话语照常投递", () => {
+    const { hub, fakes } = makeHub(cfg([A, B, YOU]));
+    hub.startTask("把循环检测补上");
+
+    hub.agentReply("a", "@b 收到，已确认任务进度");
+    hub.agentReply("b", "@a 收到，确认任务进度");
+    hub.agentReply("a", "@b 已确认，收到任务进度");
+    hub.agentReply("b", "@a 确认收到任务进度");
+    hub.agentReply("a", "@b 收到已确认任务进度");
+
+    expect(hub.loopGuardPaused).toBe(false);
+    expect(hub.notice.some((n) => n.text.includes("互认循环"))).toBe(false);
+    expect(fakes.get("b")!.deliveries).toHaveLength(4); // 任务广播 + 3 条点名
+  });
+});
