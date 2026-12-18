@@ -157,6 +157,7 @@ JSON has no comment syntax, so the example keeps its codex member in a disabled 
 | `/steer @x 文本` | interrupt-style aside to one member (no new round, no budget) |
 | `/queue @x 文本` | same, but queued: it waits for that member's current step instead of preempting |
 | `/interrupt @x` | cancel that member's in-flight execution |
+| `/resume` | resume agent→agent delivery after the mutual-confirmation loop guardtrips (a human message also resets it) |
 | `/answer @x 答案` | answer the member's pending `question` from the group (no need to open its window) |
 | `/task 目标` | start an autonomous relay: broadcast the goal, then forward each agent reply to the others; hard cap 12 steps, progress every 5, `任务完成` ends early |
 | `/task status\|stop` | show or stop the running task |

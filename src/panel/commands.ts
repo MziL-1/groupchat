@@ -95,6 +95,7 @@ function renderHelp(ctx: CommandContext): string {
     "/memory [add 文本|search 词|list] 房间共享知识库：沉淀跨轮结论，agent 也能直接读该文件",
     "/task 目标 任务模式：agent 自主接力，硬上限 + 定期汇报；/task stop 结束",
     "/interrupt @x 中断该成员正在跑的执行（长工具/跑飞时用）",
+    "/resume 恢复被「互认循环熔断」暂停的 agent→agent 投递（人类发言也会自动恢复）",
   ];
 
   const rules = [
@@ -310,13 +311,18 @@ export function handleCommand(
   switch (cmd) {
     case "/help":
       return renderHelp(ctx);
-    case "/status": {
+        case "/status": {
       const state= ctx.hub.budget.state();
-      const line = `轮次 ${state.used}/${state.max} · ${state.active ? "进行中" : "未开始"}`;
+const line = `轮次 ${state.used}/${state.max} · ${state.active ? "进行中" : "未开始"}`;
       const st = ctx.hub.taskState();
-      return st === null
-        ? line
-        : `${line}\n任务：${st.goal}（第 ${st.steps}/${st.maxSteps} 步）`;
+      const task = st === null
+        ? ""
+        : `\n任务：${st.goal}（第 ${st.steps}/${st.maxSteps} 步）`;
+      // 熔断时必须在状态里可见，否则"它们怎么不动了"只能靠猜。
+      const fuse = ctx.hub.loopGuardPaused
+        ? "\n⏸ 循环熔断中：agent→agent 投递已暂停（/resume 或你发言恢复）"
+        : "";
+      return `${line}${task}${fuse}`;
     }
     case "/members": {
       const members = ctx.hub.cfg.members;
@@ -434,6 +440,12 @@ export function handleCommand(
         (error) =>
           `中断失败：${error instanceof Error ? error.message : String(error)}`,
       );
+    }
+    case "/resume": {
+      // 循环熔断的手动复位口（人类发言也会自动复位）；幂等。
+      return ctx.hub.resumeLoopGuard()
+        ? "已恢复 agent→agent 投递"
+        : "当前没有被熔断的投递";
     }
     case "/answer": {
       const match = /^@(\S+)\s+([\s\S]+)$/.exec(arg);

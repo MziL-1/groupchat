@@ -6,6 +6,8 @@ import type { GroupConfig } from "../src/types";
 const RULE_1 = "1. 你在多人 agent 群聊中，只有被点名（@你的名字）时才回应。";
 const RULE_2 = "2. 回应开头写清你要 @谁；没人点名你就不必回复。";
 const RULE_3 = "3. 需要改文件时小步提交，用 git 解决与他人的冲突。";
+const RULE_4 =
+  "4. 回复前自查：若只是确认对方上一条（收到/已完成/一致）且没有新信息，就不要再回——确认最多一来一回。";
 
 function makeCfg(contextHistoryCount = 10): GroupConfig {
   return {
@@ -89,9 +91,11 @@ describe("buildEnvelope", () => {
     expect(envelope).toContain("[GroupChat]");
     expect(envelope).toContain("carol"); // sender
     expect(envelope).toContain("dave"); // recipient
-    expect(envelope).toContain(RULE_1);
+expect(envelope).toContain(RULE_1);
     expect(envelope).toContain(RULE_2);
     expect(envelope).toContain(RULE_3);
+    // 互认循环的提示层防线（M4）：与 hub 的程序化熔断互补
+    expect(envelope).toContain(RULE_4);
     expect(envelope).toContain("alice: first");
     expect(envelope).toContain("bob: second");
   });

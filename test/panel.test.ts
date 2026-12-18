@@ -286,6 +286,24 @@ expect(hub.cfg.members).toHaveLength(3);
     spy.mockRestore();
   });
 
+  it("/resume 复位循环熔断（幂等：未熔断时明说）", () => {
+    // 未熔断 → 明确告诉用户"没有可恢复的"，不装作恢复成功
+    expect(handleCommand("/resume", ctx())).toContain("没有被熔断");
+
+    const spy = vi.spyOn(hub, "resumeLoopGuard").mockReturnValue(true);
+    expect(handleCommand("/resume", ctx())).toContain("已恢复");
+    expect(spy).toHaveBeenCalledTimes(1);
+    spy.mockRestore();
+  });
+
+  it("/status 在熔断时可见（否则'它们怎么不动了'只能靠猜）", () => {
+    expect(handleCommand("/status", ctx())).not.toContain("循环熔断");
+    const spy = vi.spyOn(hub, "loopGuardPaused", "get").mockReturnValue(true);
+    expect(handleCommand("/status", ctx())).toContain("循环熔断中");
+    expect(handleCommand("/status", ctx())).toContain("/resume");
+    spy.mockRestore();
+  });
+
   it("hints at /help for an unknown command", () => {
     expect(handleCommand("/bogus", ctx())).toContain("/help");
   });
