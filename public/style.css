@@ -1106,6 +1106,45 @@ color: #fff;
   font-size: 12px;
 }
 
+.qpanel__custom {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+}
+
+.qpanel__custom-input {
+  flex: 1;
+  min-width: 0;
+  padding: 7px 10px;
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  background: var(--bg-input);
+  color: var(--text);
+  font: inherit;
+  font-size: 13px;
+}
+
+.qpanel__custom-input:focus {
+  outline: none;
+  border-color: var(--accent);
+}
+
+.qpanel__custom-send {
+  padding: 7px 12px;
+  border-radius: 9px;
+  border: 1px solid var(--accent);
+  background: var(--accent);
+  color: #fff;
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.qpanel__custom-send:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
 .qpanel__foot {
   margin-top: 10px;
 }

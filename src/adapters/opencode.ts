@@ -736,20 +736,30 @@ export class OpenCodeAdapter implements GroupAdapter {
       if (pending && !this.answeredForms.has(pending.id)) this.questionForms.set(pending.sessionID, pending);
       return;
     }
-    if (type === "form.replied" || type === "form.deleted") {
+    if (
+      type === "form.replied" ||
+      type === "form.deleted" ||
+      type === "form.cancelled"
+    ) {
+      // v2 payload: {id, sessionID, answer?} — no nested `form` object.
       const formId = str(isRecord(body.form) ? body.form.id : body.id);
+      const sidFromEvent = str(body.sessionID) ?? str(body.sessionId);
+      let member = sidFromEvent ? this.bySession.get(sidFromEvent) : undefined;
       if (formId) {
         for (const [key, form] of this.questionForms) {
           if (form.id === formId) {
             this.questionForms.delete(key);
-            // Answered/closed in the member's own window:the hub must
+            // Answered/closed in the member's own window: the hub must
             // drop its pending-question state or the Web keeps routing
             // every plain human message as an answer to this form.
-            const member = this.bySession.get(key);
-            if (member) this.questionResolvedCb?.(member.name);
+            member = member ?? this.bySession.get(key);
           }
         }
       }
+      // Even if form.created was missed (e.g. adapter restarted while the
+      // form was pending), a form reply on a roster session means the
+      // question is no longer waiting — clear the hub state via sessionID.
+      if (member) this.questionResolvedCb?.(member.name);
       return;
     }
 

@@ -386,7 +386,7 @@ sessionId: "s-a",
     expect(calls.some((c) => c.url.includes("/form/frm_2/reply"))).toBe(true);
   });
 
-  it("form.replied（成员自己窗口里作答）触发 onQuestionResolved", async () => {
+  it("form.replied（成员自己窗口里作答，真机扁平载荷）触发 onQuestionResolved", async () => {
     const { adapter, fake } = setup([A]);
     const resolved: string[] = [];
     adapter.onQuestionResolved((name) => resolved.push(name));
@@ -400,10 +400,25 @@ sessionId: "s-a",
         fields: [{ key: "q0", options: [{ value: "红色", label: "红色" }] }],
       },
     });
+    // 真机 v2：{id, sessionID, answer}，没有嵌套 form 对象
     fake.push("form.replied", {
-      form: { id: "frm_9", sessionID: "s-a" },
+      id: "frm_9",
+      sessionID: "s-a",
+      answer: { q0: "红色" },
     });
     expect(resolved).toEqual(["a"]);
+  });
+
+  it("没收到 form.created 也能凭 form.replied/cancelled 的 sessionID 清掉待答状态", async () => {
+    const { adapter, fake } = setup([A]);
+    const resolved: string[] = [];
+    adapter.onQuestionResolved((name) => resolved.push(name));
+    await adapter.start();
+
+    // form.created 丢失（适配器重启过），只有 form.replied 的 sessionID
+    fake.push("form.replied", { id: "frm_x", sessionID: "s-a", answer: {} });
+    fake.push("form.cancelled", { id: "frm_y", sessionID: "s-a" });
+    expect(resolved).toEqual(["a", "a"]);
   });
 
   it("回投时发现没有待答表单（已在窗口答过）也触发 onQuestionResolved", async () => {
