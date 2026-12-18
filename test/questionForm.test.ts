@@ -31,6 +31,7 @@ describe("questionFormFromEvent", () => {
       sessionID: form.sessionID,
       fieldKey: "q0",
       options: ["红色", "蓝色"],
+      questions: [{ key: "q0", options: ["红色", "蓝色"] }],
     });
   });
 

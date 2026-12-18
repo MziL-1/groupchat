@@ -18,15 +18,20 @@ import {
 export function Composer({
   onSubmit,
   roster,
+  answering,
 }: {
-  onSubmit: (text: string) => void;
+  onSubmit: (text: string, images?: Array<{ name: string; mimeType: string; data: string }>) => void | Promise<unknown>;
   roster: string[];
+  answering?: string | null;
 }) {
+  type Attachment = { name: string; mimeType: string; data: string; preview: string };
   const [value, setValue] = useState("");
+  const [images, setImages] = useState<Attachment[]>([]);
   const [caret, setCaret] = useState(0);
   const [highlight, setHighlight] = useState(0);
   const [dismissed, setDismissed] = useState(false);
   const field = useRef<HTMLTextAreaElement>(null);
+  const picker = useRef<HTMLInputElement>(null);
 
   const audience = useMemo(() => ["all", ...roster], [roster]);
 const query = dismissed ? null : findMentionQuery(value, caret);
@@ -41,12 +46,24 @@ const query = dismissed ? null : findMentionQuery(value, caret);
 
   const send = (): void => {
     const text = value.trim();
-    if (text === "") return;
-    onSubmit(text);
+    if (text === "" && images.length === 0) return;
+    void onSubmit(text, images.map(({ name, mimeType, data }) => ({ name, mimeType, data })));
     sync("", 0);
+    setImages([]);
     field.current?.focus();
   };
 
+  const addFiles = (files: File[]): void => {
+    for (const file of files) {
+      if (!file.type.startsWith("image/")) continue;
+      const reader = new FileReader();
+      reader.onload = () => {
+        if (typeof reader.result !== "string") return;
+        setImages((prev) => [...prev, { name: file.name || "图片", mimeType: file.type, data: reader.result as string, preview: reader.result as string }]);
+      };
+      reader.readAsDataURL(file);
+    }
+  };
   const accept = (name: string): void => {
     if (query === null) return;
     const next = applyMention(value, query, caret, name);
@@ -74,7 +91,13 @@ const query = dismissed ? null : findMentionQuery(value, caret);
         send();
       }}
     >
-<div className="composer__field">
+      <div className="composer__field">
+        {images.length > 0 && <div className="composer__attachments">
+          {images.map((image, index) => <div className="composer__attachment" key={`${image.name}-${index}`}>
+            <img src={image.preview} alt={image.name} />
+            <button type="button" aria-label={`移除${image.name}`} onClick={() => setImages((prev) => prev.filter((_, i) => i !== index))}>×</button>
+          </div>)}
+        </div>}
         {open && (
           <div className="mention" role="listbox" aria-label="@补全">
             {options.map((name, index) => (
@@ -105,10 +128,16 @@ const query = dismissed ? null : findMentionQuery(value, caret);
           ref={field}
           className="composer__input"
           value={value}
-          placeholder="说点什么…（Enter 发送，Shift+Enter 换行）"
+          placeholder={answering ? `回答 ${answering} 的问题…（Enter 发送，Shift+Enter 换行）` : "说点什么…（Enter 发送，Shift+Enter 换行）"}
           onChange={(event) =>
             sync(event.target.value, event.target.selectionStart)
           }
+          onPaste={(event) => {
+            const files = Array.from(event.clipboardData.items).filter((item) => item.type.startsWith("image/")).map((item) => item.getAsFile()).filter((file): file is File => file !== null);
+            if (files.length) { event.preventDefault(); addFiles(files); }
+          }}
+          onDragOver={(event) => { if (Array.from(event.dataTransfer.types).includes("Files")) event.preventDefault(); }}
+          onDrop={(event) => { const files = Array.from(event.dataTransfer.files).filter((file) => file.type.startsWith("image/")); if (files.length) { event.preventDefault(); addFiles(files); } }}
           onClick={(event) => setCaret(event.currentTarget.selectionStart)}
           onSelect={(event) => setCaret(event.currentTarget.selectionStart)}
           onKeyDown={(event) => {
@@ -152,12 +181,14 @@ const query = dismissed ? null : findMentionQuery(value, caret);
           }}
         />
       </div>
+      <input ref={picker} type="file" accept="image/*" multiple hidden onChange={(event) => { addFiles(Array.from(event.target.files ?? [])); event.target.value = ""; }} />
+      <button type="button" className="composer__send" onClick={() => picker.current?.click()}>图片</button>
       <button
         className="composer__send"
         type="submit"
-        disabled={value.trim() === ""}
+        disabled={value.trim() === "" && images.length === 0}
       >
-        发送
+        {answering ? "回答并发送" : "发送"}
       </button>
     </form>
   );

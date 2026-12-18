@@ -579,6 +579,26 @@ describe("Hub.answerQuestion", () => {
     expect(answering.answers).toEqual([["a", "蓝色"]]);
   });
 
+  it("routes a plain next group message to the currently surfaced question", async () => {
+    const { hub, answering } = setup();
+    hub.agentReply("a", "❓ 提问——请在群里回复 /answer @a <你的答案>：\n\n选一个");
+    hub.humanSay("蓝色");
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(answering.answers).toEqual([["a", "蓝色"]]);
+    expect(hub.history.all().at(-1)).toMatchObject({ from: "you", text: "蓝色", to: ["a"] });
+    expect(hub.pendingQuestion).toBeNull();
+  });
+
+  it("keeps the question pending when OpenCode rejects the submitted answer", async () => {
+    const { hub, answering } = setup();
+    answering.ok = false;
+    hub.agentReply("a", "❓ 提问：选一个");
+    hub.humanSay("蓝色");
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(hub.pendingQuestion).toBe("a");
+    expect(hub.notice.some((notice) => notice.text.includes("问题回答失败"))).toBe(true);
+  });
+
   it("warns instead of throwing when no question is pending", async () => {
     const { hub, answering } = setup();
     answering.ok = false;

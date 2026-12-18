@@ -14,6 +14,7 @@ export interface Row {
   round?: number | null;
   /** True when this reply answers a round the group already left (M1). */
   late?: boolean;
+  images?: Array<{ name: string; mimeType: string; data: string }>;
 }
 
 /** `14:32` — the clock part of a timestamp, locale-independent. */
@@ -90,6 +91,7 @@ export function MessageList({ rows, human }: { rows: Row[]; human: string }) {
                   <span className="msg__round msg__round--bubble">{round}</span>
                 )}
                 {row.text}
+                {row.images?.map((image, index) => <img key={`${image.name}-${index}`} className="msg__image" src={image.data} alt={image.name} />)}
                 {time !== null && (
                   <span className="msg__time msg__time--bubble">{time}</span>
                 )}
@@ -136,6 +138,7 @@ export function MessageList({ rows, human }: { rows: Row[]; human: string }) {
               )}
               <div className="msg__body">
                 <Markdown text={row.text} />
+                {row.images?.map((image, index) => <img key={`${image.name}-${index}`} className="msg__image" src={image.data} alt={image.name} />)}
 </div>
             </div>
           </div>

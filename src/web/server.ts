@@ -125,6 +125,23 @@ function text(body: unknown, field: string): string {
   return value;
 }
 
+function images(body: unknown): NonNullable<GroupMessage["images"]> {
+  const raw = isRecord(body) ? body.images : undefined;
+  if (raw === undefined) return [];
+  if (!Array.isArray(raw) || raw.length > 8) throw new Error("images must contain at most 8 images");
+  let total = 0;
+  return raw.map((item) => {
+    if (!isRecord(item) || typeof item.name !== "string" ||
+        typeof item.mimeType !== "string" || !/^image\/(png|jpeg|gif|webp)$/.test(item.mimeType) ||
+        typeof item.data !== "string") throw new Error("invalid image attachment");
+    const match = /^data:(image\/(?:png|jpeg|gif|webp));base64,([A-Za-z0-9+/=]+)$/.exec(item.data);
+    if (!match || match[1] !== item.mimeType) throw new Error("invalid image data");
+    total += Buffer.byteLength(match[2]!, "base64");
+    if (total > 10 * 1024 * 1024) throw new Error("images exceed 10 MiB");
+    return { name: item.name.slice(0, 255), mimeType: item.mimeType, data: item.data };
+  });
+}
+
 function isRecord(value: unknown): value is Record<string, unknown>{
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
@@ -274,7 +291,15 @@ export async function startWebServer(
 
     // Room set or roster changed (`/new`, `/add`, `/reload` from eitherUI).
     const next = env.runtimes
-      .map((r) => `${r.id}:${r.name}:${r.hub.cfg.members.length}`)
+      .map((r) => {
+        const members = r.hub.cfg.members
+          .map((member) => {
+            const model = r.hub.modelOf(member.name);
+            return `${member.name}:${model?.providerID ?? ""}/${model?.modelID ?? ""}`;
+          })
+          .join(",");
+        return `${r.id}:${r.name}:${members}`;
+      })
       .join("|");
     if (next !== signature) {
       signature = next;
@@ -360,6 +385,7 @@ export async function startWebServer(
           members: target.hub.cfg.members.map((m) =>
             memberInfo(m, target, titles),
           ),
+          pendingQuestion: target.hub.pendingQuestion,
           budget: target.hub.budget.state(),
           messages: target.history.all(),
         });
@@ -368,7 +394,8 @@ export async function startWebServer(
 
       if (req.method === "POST"&& roomMatch[2] === "message") {
         const body = await readBody(req);
-        const line = text(body, "text");
+        const line = isRecord(body) && Array.isArray(body.images) && typeof body.text === "string" ? body.text : text(body, "text");
+        const attachments = images(body);
         const { ctx, switched } = contextFor(target);
 
         // Mirrorthe panel exactly: a slash command echoes, plain speech
@@ -376,7 +403,7 @@ export async function startWebServer(
         const result = handleCommand(line, ctx);
         const echo =
           result === null
-            ? (ctx.hub.humanSay(line), null)
+            ? (ctx.hub.humanSay(line, undefined, "steer", attachments), null)
             : typeof result === "string"
               ? result
               : await result;

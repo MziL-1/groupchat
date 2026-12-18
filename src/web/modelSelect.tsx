@@ -1,7 +1,4 @@
-import { useEffect, useState } from "react";
-import { authHeaders } from "./api.js";
-
-interface ModelEntry {
+export interface ModelEntry {
   providerID: string;
   modelID: string;
   name?: string;
@@ -17,30 +14,13 @@ interface ModelEntry {
  */
 export function ModelSelect({
   value,
+  models,
   onChange,
 }: {
   value: { providerID: string; modelID: string } | null;
+  models: ModelEntry[] | null;
   onChange: (ref: string) => void;
 }) {
-  const [models, setModels] = useState<ModelEntry[] | null>(null);
-
-  useEffect(() => {
-    let dead = false;
-    (async () => {
-      try {
-        const res = await fetch("/api/models", { headers: authHeaders() });
-                if(!res.ok) throw new Error(`HTTP ${res.status}`);
-        const data = (await res.json()) as ModelEntry[];
-        if (!dead) setModels(Array.isArray(data) ? data : []);
-      } catch {
-        if(!dead) setModels([]);
-      }
-    })();
-    return () => {
-      dead = true;
-    };
-  }, []);
-
   const current = value ? `${value.providerID}/${value.modelID}` : "";
 
   if (models === null) return <span className="member__model">模型 …</span>;

@@ -1,4 +1,5 @@
 import type { Member, ModelRef } from "../types.js";
+import type { GroupMessage } from "../history.js";
 import type { GroupAdapter } from "./adapter.js";
 import { rememberBounded } from "./dedup.js";
 import {
@@ -136,7 +137,7 @@ export function renderQuestions(
   // `question` tool call as a `frm_…` form, and `/answer @member <text>` posts
   // straight to its reply endpoint. Say that plainly so nobody hunts for the
   // member's own window — the entire point of the group chat.
-  return `❓ 提问——请在群里回复 /answer @${memberName} <你的答案>：\n\n${blocks.join("\n\n")}`;
+  return `❓ 提问——请直接在群聊中回复，或使用 /answer @${memberName} <你的答案>：\n\n${blocks.join("\n\n")}`;
 }
 
 /**
@@ -184,6 +185,8 @@ export class OpenCodeAdapter implements GroupAdapter {
   private readonly directory: string;
   /** 当前钉模目标（可空 = 回到配置/工具默认；`setModel` 可变改写）。 */
   private model?: ModelRef;
+  /** Model capability cache keyed by provider/model (true = accepts image parts). */
+  private readonly imageSupport = new Map<string, boolean>();
   /** Sessions whose model pin already succeeded — never repeated. */
   private readonly modelApplied = new Set<string>();
   /** Roster members (shared references — session ids write back in place). */
@@ -196,6 +199,7 @@ export class OpenCodeAdapter implements GroupAdapter {
   private readonly replies = new ReplyBuffer();
   /** Pending `question` forms keyed by session id, answerable from the group. */
   private readonly questionForms = new Map<string, PendingQuestion>();
+  private readonly answeredForms = new Set<string>();
   /** Live executions: sid → last SSE activity ms (drives the stuck watchdog). */
   private readonly lastActivity = new Map<string, number>();
   /** Sessions already warned as stuck in the current execution episode. */
@@ -417,14 +421,37 @@ export class OpenCodeAdapter implements GroupAdapter {
     envelope: string,
     mode: "queue" | "steer",
     round?: number | null,
+    images?: GroupMessage["images"],
   ): Promise<void> {
     await this.prepare(member);
     const sid = member.sessionId!;
+    let attached = images;
+    let envelopeText = envelope;
+    if (images?.length && this.model && !(await this.supportsImage(this.model))) {
+      const ref = `${this.model.providerID}/${this.model.modelID}`;
+      attached = undefined;
+      this.onNotice(
+        `${member.name} 当前模型 ${ref} 不支持图片输入，图片未投递（仅发送文字）`,
+      );
+      envelopeText +=
+        `\n\n[系统提示：用户附带了 ${images.length} 张图片，但当前模型 ${ref} 不支持图片输入，图片未随消息附带。请告知用户切换支持图片的模型后再发。]`;
+    }
     const res = await this.fetchFn(`${this.baseUrl}/api/session/${sid}/prompt`, {
       method: "POST",
       headers: this.headers(true),
       body: JSON.stringify({
-        text: envelope,
+        ...(attached?.length
+          ? {
+              parts: [
+                { type: "text", text: envelopeText },
+                ...attached.map((image) => ({
+                  type: "image",
+                  mime: image.mimeType,
+                  url: image.data,
+                })),
+              ],
+            }
+          : { text: envelopeText }),
         delivery: mode,
         metadata: { groupchat: true },
       }),
@@ -444,6 +471,47 @@ export class OpenCodeAdapter implements GroupAdapter {
       if (inboxId !== undefined && inboxId !== "") {
         this.replies.tagDelivery(inboxId, round);
       }
+    }
+  }
+
+  /**
+   * Ask OpenCode's model catalogue whether the pinned model accepts image
+   * input (`capabilities.input` includes `"image"`). Unknown/missing
+   * catalogue information defaults to true so older services keep working.
+   */
+  private async supportsImage(model: ModelRef): Promise<boolean> {
+    const key = `${model.providerID}/${model.modelID}`;
+    const cached = this.imageSupport.get(key);
+    if (cached !== undefined) return cached;
+    try {
+      const res = await this.fetchFn(`${this.baseUrl}/api/model`, {
+        headers: this.headers(false),
+      });
+      if (!res.ok) return true;
+      const body: unknown = await res.json().catch(() => null);
+      const rows = isRecord(body) && Array.isArray(body.data)
+        ? body.data
+        : Array.isArray(body)
+          ? body
+          : [];
+      const row = rows.find(
+        (item) =>
+          isRecord(item) &&
+          item.providerID === model.providerID &&
+          (str(item.modelID) ?? str(item.id)) === model.modelID,
+      );
+      const input =
+        isRecord(row) &&
+        isRecord(row.capabilities) &&
+        Array.isArray(row.capabilities.input)
+          ? row.capabilities.input
+          : null;
+      if (input === null) return true;
+      const supported = input.includes("image");
+      this.imageSupport.set(key, supported);
+      return supported;
+    } catch {
+      return true;
     }
   }
 
@@ -474,7 +542,7 @@ export class OpenCodeAdapter implements GroupAdapter {
           break;
         }
       }
-      if (!pending) return false;
+       if (!pending) return false;
     }
     const res = await this.fetchFn(
       `${this.baseUrl}/api/session/${sid}/form/${pending.id}/reply`,
@@ -484,8 +552,15 @@ export class OpenCodeAdapter implements GroupAdapter {
         body: JSON.stringify(formReplyBody(pending, answer)),
       },
     );
-    if (!res.ok) return false;
+    if (!res.ok) {
+      if (res.status === 404 || res.status === 409) {
+        this.questionForms.delete(sid);
+        return false;
+      }
+      return false;
+    }
     this.questionForms.delete(sid);
+    this.answeredForms.add(pending.id);
     return true;
   }
 
@@ -630,7 +705,7 @@ export class OpenCodeAdapter implements GroupAdapter {
     // read before the sid guard below (which looks at the event root).
     if (type === "form.created") {
       const pending = questionFormFromEvent(body);
-      if (pending) this.questionForms.set(pending.sessionID, pending);
+      if (pending && !this.answeredForms.has(pending.id)) this.questionForms.set(pending.sessionID, pending);
       return;
     }
     if (type === "form.replied" || type === "form.deleted") {

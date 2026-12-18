@@ -45,6 +45,7 @@ function toRow(message: {
   ts?: number;
   round?: number | null;
   late?: boolean;
+  images?: Array<{ name: string; mimeType: string; data: string }>;
 }): Row {
   return {
     id: message.id,
@@ -54,6 +55,7 @@ function toRow(message: {
     ts: message.ts,
     round: message.round,
     late: message.late,
+    images: message.images,
   };
 }
 
@@ -78,6 +80,8 @@ function App() {
   const rowsRef = useRef<Row[]>([]);
   rowsRef.current = rows;
   const [following, setFollowing] = useState(true);
+  const [answering, setAnswering] = useState<string | null>(null);
+  const answeringRef = useRef<string | null>(null);
   activeRef.current = activeId;
   detailRef.current = detail;
 
@@ -142,6 +146,10 @@ function App() {
         const added = fresh.filter((m) => !seen.has(m.id));
         for (const m of added) {
           if (m.kind === "agent") notifyAgentReply(m);
+          if (m.kind === "agent" && m.text.includes("❓ 提问")) {
+            answeringRef.current = m.from;
+            setAnswering(m.from);
+          }
         }
         setRows((prev) => {
           const have = new Set(prev.map((row) => row.id));
@@ -179,9 +187,11 @@ function App() {
     setDetail(null);
     (async () => {
       try {
-        const next = await fetchDetail(activeId);
-        if (dead) return;
-        const fetched = next.messages.map(toRow);
+      const next = await fetchDetail(activeId);
+      if (dead) return;
+      answeringRef.current = next.pendingQuestion ?? null;
+      setAnswering(answeringRef.current);
+      const fetched = next.messages.map(toRow);
         const seen = new Set(fetched.map((row) => row.id));
         setRows([...fetched, ...incoming.current.filter((r) => !seen.has(r.id))]);
         setDetail(next);
@@ -196,6 +206,12 @@ function App() {
       dead = true;
     };
   }, [activeId, fetchDetail]);
+
+  useEffect(() => {
+    const member = detail?.pendingQuestion ?? null;
+    answeringRef.current = member;
+    setAnswering(member);
+  }, [detail]);
 
   /**
    * Follow the conversation only while the reader is already at the
@@ -220,7 +236,7 @@ function App() {
   }, [rows, following, jumpToLatest]);
 
   const submit = useCallback(
-    async (text: string): Promise<SubmitResult> => {
+    async (text: string, images: Array<{ name: string; mimeType: string; data: string }> = []): Promise<SubmitResult> => {
       // A real user gesture (send) is the only safe time to ask for the
       // desktop-notification permission.
       if (
@@ -237,11 +253,22 @@ function App() {
           {
             method: "POST",
             headers: { "content-type": "application/json" },
-            body: JSON.stringify({ text }),
+            body: JSON.stringify({ text, images }),
           },
         );
         if (result.echo !== null) {
           setRows((prev) => [...prev, { kind: "system", text: result.echo! }]);
+        }
+        const answeringMember = answeringRef.current;
+        if (answeringMember && text.trim() !== "" && images.length === 0 && !text.startsWith("/")) {
+          const checkRoom = roomId;
+          window.setTimeout(() => {
+            void fetchDetail(checkRoom).then((updated) => {
+              const next = updated.pendingQuestion ?? null;
+              answeringRef.current = next;
+              if (activeRef.current === checkRoom) setAnswering(next);
+            }).catch(() => undefined);
+          }, 250);
         }
         // `/switch` and `/new` move the server-side view; follow it.
         if(result.roomId !== roomId) setActiveId(result.roomId);
@@ -255,8 +282,39 @@ function App() {
         return { echo: message, ok: false };
       }
     },
-    [],
+    [fetchDetail],
   );
+
+  const changeModel = useCallback(async (name: string, ref: string) => {
+    const roomId = activeRef.current;
+    if (roomId === "") return;
+    try {
+      const result = await request<{ echo: string | null; roomId: string }>(
+        `/api/room/${encodeURIComponent(roomId)}/message`,
+        {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ text: `/model @${name} ${ref}` }),
+        },
+      );
+      if (result.echo !== null) {
+        setRows((prev) => [...prev, { kind: "system", text: result.echo! }]);
+      }
+      if (result.echo?.startsWith("已切换 ")) {
+            const updated = await fetchDetail(roomId);
+        if (activeRef.current === roomId) {
+          setDetail(updated);
+          answeringRef.current = updated.pendingQuestion ?? null;
+          setAnswering(answeringRef.current);
+        }
+      }
+    } catch (e) {
+      setRows((prev) => [
+        ...prev,
+        { kind: "system", text: `切换模型失败：${reason(e)}`, ts: Date.now() },
+      ]);
+    }
+  }, [fetchDetail]);
 
   if (error !== null) {
     return (
@@ -292,7 +350,7 @@ function App() {
             ↓ 回到最新
 </button>
         )}
-                <Composer onSubmit={submit} roster={roster} />
+                <Composer onSubmit={submit} roster={roster} answering={answering} />
         <div className="composer__hint">
           普通发言广播全员 · @名字 定向 · / 开头走命令
         </div>
@@ -301,9 +359,7 @@ function App() {
         detail={detail}
         onAdd={() => setDialog("add")}
         onReload={() => void submit("/reload")}
-        onModel={(name: string, ref: string) =>
-          void submit(`/model @${name} ${ref}`)
-        }
+        onModel={(name: string, ref: string) => void changeModel(name, ref)}
       />
 
       {dialog === "new"&& (

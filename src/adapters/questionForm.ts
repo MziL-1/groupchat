@@ -8,6 +8,7 @@ export interface PendingQuestion {
   fieldKey: string;
   /** Option values, so a typed `1`/`2`/label maps back to the exact value. */
   options: string[];
+  questions?: Array<{ key: string; options: string[] }>;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -43,7 +44,13 @@ export function questionFormFromEvent(body: unknown): PendingQuestion | null {
         )
         .filter((value): value is string => value !== undefined)
     : [];
-  return { id, sessionID, fieldKey, options };
+  const allQuestions = fields.filter(isRecord).map((field, index) => ({
+    key: str(field.key) ?? `q${index}`,
+    options: Array.isArray(field.options)
+      ? field.options.map((option) => isRecord(option) ? str(option.value) ?? str(option.label) : undefined).filter((value): value is string => value !== undefined)
+      : [],
+  }));
+  return { id, sessionID, fieldKey, options, questions: allQuestions };
 }
 
 /** Map a group reply to the form's answer value (`1`/`2` = option index). */
@@ -61,5 +68,12 @@ export function formReplyBody(
   pending: PendingQuestion,
   answer: string,
 ): { answer: Record<string, string> } {
-  return { answer: { [pending.fieldKey]: answerValue(answer, pending.options) } };
+  const questions = pending.questions?.length ? pending.questions : [{ key: pending.fieldKey, options: pending.options }];
+  const values = answer.split(/\s*;\s*/);
+  return {
+    answer: Object.fromEntries(questions.map((question, index) => [
+      question.key,
+      answerValue(values[index] ?? values[0] ?? answer, question.options),
+    ])),
+  };
 }

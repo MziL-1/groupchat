@@ -168,6 +168,47 @@ const body = (await (await fetch(base + "/api/state")).json()) as any;
     expect(body.initialRoomId).toBe(DEFAULT_ROOM_ID);
   });
 
+  it("broadcasts a roster refresh when a member's model changes", async () => {
+    const stream = collect(`${base}/api/events`, 500);
+    await sleep(150);
+    const member = { name: "agent", type: "opencode" as const };
+    env.runtimes[0]!.hub.cfg.members.push(member);
+    // Rebuild the hub with a model-capable fake adapter, as the actual
+    // /model command does through Hub.setModel.
+    const history = env.runtimes[0]!.history;
+    const hub = new Hub(
+      env.runtimes[0]!.hub.cfg,
+      {
+        agent: {
+          start: async () => {},
+          stop: async () => {},
+          deliver: async () => {},
+          onReply: () => {},
+          setModel: () => {},
+        },
+      },
+      history,
+      new RoundBudget(5),
+    );
+    env.runtimes[0]!.hub.stopAll();
+    env.runtimes[0]!.hub = hub;
+    expect(hub.setModel("agent", {
+      providerID: "test-provider",
+      modelID: "test-model",
+    })).toBe(true);
+
+    const events = (await stream) as Array<{ type: string }>;
+    expect(events.some((event) => event.type === "rooms")).toBe(true);
+
+    const detail = (await (
+      await fetch(`${base}/api/room/${DEFAULT_ROOM_ID}`)
+    ).json()) as any;
+    expect(detail.members.find((m: any) => m.name === "agent").model).toEqual({
+      providerID: "test-provider",
+      modelID: "test-model",
+    });
+  });
+
   it("serves a room's roster, budget and history", async () => {
     env.runtimes[0]!.history.append({
       id: "m1",
@@ -197,6 +238,38 @@ const body = (await (await fetch(base + "/api/state")).json()) as any;
     expect(body.budget).toMatchObject({ used: 0, max: 5 });
     expect(body.messages).toHaveLength(1);
     expect(body.messages[0].text).toBe("hello");
+  });
+
+  it("exposes only the current pending question, not an answered historical question", async () => {
+    const hub = env.runtimes[0]!.hub;
+    const member = { name: "agent", type: "opencode" as const };
+    hub.cfg.members.push(member);
+    const history = env.runtimes[0]!.history;
+    const answeringHub = new Hub(
+      hub.cfg,
+      {
+        agent: {
+          start: async () => {},
+          stop: async () => {},
+          deliver: async () => {},
+          onReply: () => {},
+          answerQuestion: async () => true,
+        },
+      },
+      history,
+      new RoundBudget(5),
+    );
+    hub.stopAll();
+    env.runtimes[0]!.hub = answeringHub;
+    answeringHub.agentReply("agent", "❓ 提问：旧问题");
+    answeringHub.humanSay("答案");
+    await new Promise((resolve) => setImmediate(resolve));
+
+    const body = (await (
+      await fetch(`${base}/api/room/${DEFAULT_ROOM_ID}`)
+    ).json()) as any;
+    expect(body.messages.some((message: any) => message.text.includes("❓ 提问"))).toBe(true);
+    expect(body.pendingQuestion).toBeNull();
   });
 
   it("resolves a member's session id to the window's original title", async () => {
@@ -270,6 +343,28 @@ const rows = events.find((e) => e.type === "rows");
     expect(env.runtimes[0]!.history.all().map((m) => m.text)).toContain(
       "广播一条",
     );
+  });
+
+  it("accepts real image attachments and stores them in room history", async () => {
+    const data = `data:image/png;base64,${Buffer.from("tiny-image").toString("base64")}`;
+    const res = await post(`/api/room/${DEFAULT_ROOM_ID}/message`, {
+      text: "检查这张图",
+      images: [{ name: "sample.png", mimeType: "image/png", data }],
+    });
+    expect(res.status).toBe(200);
+    expect(env.runtimes[0]!.history.all()[0]).toMatchObject({
+      text: "检查这张图",
+      images: [{ name: "sample.png", mimeType: "image/png", data }],
+    });
+  });
+
+  it("rejects malformed image attachments", async () => {
+    const res = await post(`/api/room/${DEFAULT_ROOM_ID}/message`, {
+      text: "bad image",
+      images: [{ name: "bad", mimeType: "image/png", data: "not-a-data-url" }],
+    });
+    expect(res.status).toBe(500);
+    expect(env.runtimes[0]!.history.all()).toHaveLength(0);
   });
 
   it("a slash command echoes instead of speaking", async () => {

@@ -13,6 +13,7 @@ export interface GroupMessage {
   from: string;
   to: string[];
   text: string;
+  images?: Array<{ name: string; mimeType: string; data: string }>;
   kind: "human" | "agent";
   round: number | null;
   /**

@@ -121,6 +121,74 @@ describe("OpenCodeAdapter", () => {
     expect(body.metadata.groupchat).toBe(true);
   });
 
+  it("文字模型不接收图片 part，改为文字提示并告警", async () => {
+    const model = { providerID: "cpa-gui", modelID: "hy4flash-free" };
+    const { adapter, calls, notices } = setup([A], {
+      model,
+      respond: (url) => {
+        if (url.endsWith("/api/model")) {
+          return new Response(
+            JSON.stringify({
+              data: [
+                {
+                  providerID: model.providerID,
+                  modelID: model.modelID,
+                  capabilities: { input: ["text"] },
+                },
+              ],
+            }),
+            { status: 200 },
+          );
+        }
+        return new Response("{}", { status: 200 });
+      },
+    });
+
+    await adapter.deliver(A, "群聊信封", "queue", null, [
+      { name: "x.png", mimeType: "image/png", data: "data:image/png;base64,AA==" },
+    ]);
+
+    const prompt = calls.find((c) => c.url.endsWith("/prompt"))!;
+    const body = JSON.parse(String(prompt.init.body));
+    expect(body.parts).toBeUndefined();
+    expect(body.text).toContain("不支持图片输入");
+    expect(body.text).toContain("系统提示");
+    expect(notices.some((t) => t.includes("不支持图片输入"))).toBe(true);
+  });
+
+  it("支持图片的模型照常收到 image part", async () => {
+    const model = { providerID: "deepseek", modelID: "deepseek-flash" };
+    const { adapter, calls } = setup([A], {
+      model,
+      respond: (url) => {
+        if (url.endsWith("/api/model")) {
+          return new Response(
+            JSON.stringify({
+              data: [
+                {
+                  providerID: model.providerID,
+                  modelID: model.modelID,
+                  capabilities: { input: ["text", "image"] },
+                },
+              ],
+            }),
+            { status: 200 },
+          );
+        }
+        return new Response("{}", { status: 200 });
+      },
+    });
+
+    await adapter.deliver(A, "群聊信封", "queue", null, [
+      { name: "x.png", mimeType: "image/png", data: "data:image/png;base64,AA==" },
+    ]);
+
+    const prompt = calls.find((c) => c.url.endsWith("/prompt"))!;
+    const body = JSON.parse(String(prompt.init.body));
+    expect(body.parts).toHaveLength(2);
+    expect(body.parts[1]).toMatchObject({ type: "image", mime: "image/png" });
+  });
+
   it("delta×3 + succeeded → onReply 恰好 1 次，文本为拼接；成功后清缓冲不双捕获", async () => {
     const { adapter, fake, replies } = setup();
     await adapter.start();

@@ -1,4 +1,5 @@
 import type { Member, ModelRef } from "../types.js";
+import type { GroupMessage } from "../history.js";
 
 /**
  * Unified attachment surface every member adapter implements:
@@ -19,6 +20,7 @@ export interface GroupAdapter {
     mode: "queue" | "steer",
     /** Round the envelope belongs to; adapters may echo it on the reply. */
     round?: number | null,
+    images?: GroupMessage["images"],
   ): Promise<void>;
   onReply(cb: (memberName: string, text: string) => void): void;
   onHuman?(cb: (memberName: string, text: string) => void): void;

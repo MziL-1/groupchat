@@ -1,5 +1,7 @@
+import { useEffect, useState } from "react";
 import type { RoomInfo } from "../rooms.js";
-import { ModelSelect } from"./modelSelect.js";
+import { authHeaders } from "./api.js";
+import { ModelSelect, type ModelEntry } from "./modelSelect.js";
 
 interface Budget {
   used: number;
@@ -21,6 +23,7 @@ export interface RoomDetail {
   id: string;
   name: string;
   members: MemberInfo[];
+  pendingQuestion?: string | null;
   budget: Budget;
   messages: Array<{
     id: string;
@@ -33,9 +36,11 @@ export interface RoomDetail {
 /** Onerow of the roster. Humans get no model or session line — they have neither. */
 function MemberRow({
   member,
+  models,
   onModel,
 }: {
   member: MemberInfo;
+  models: ModelEntry[] | null;
   onModel: (name: string, ref: string) => void;
 }) {
   if (member.type === "human") {
@@ -53,6 +58,7 @@ return (
 <span className="member__type">{member.type}</span>
       <ModelSelect
         value={member.model}
+        models={models}
         onChange={(ref) => onModel(member.name, ref)}
       />
       <span
@@ -82,6 +88,35 @@ export function Members({
   onReload: () => void;
   onModel: (name: string, ref: string) => void;
 }) {
+  const [models, setModels] = useState<ModelEntry[] | null>(null);
+
+  useEffect(() => {
+    let dead = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let attempts = 0;
+    const load = async (): Promise<void> => {
+      try {
+        const res = await fetch("/api/models", { headers: authHeaders() });
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const data = (await res.json()) as ModelEntry[];
+        if (!dead) setModels(Array.isArray(data) ? data : []);
+      } catch {
+        if (dead) return;
+        attempts += 1;
+        if (attempts < 4) {
+          timer = setTimeout(() => void load(), 1500);
+        } else {
+          setModels([]);
+        }
+      }
+    };
+    void load();
+    return () => {
+      dead = true;
+      if (timer !== undefined) clearTimeout(timer);
+    };
+  }, []);
+
   if (detail === null) {
     return (
       <aside className="members">
@@ -106,7 +141,12 @@ export function Members({
         </button>
       </div>
       {detail.members.map((member) => (
-        <MemberRow key={member.name} member={member} onModel={onModel} />
+        <MemberRow
+          key={member.name}
+          member={member}
+          models={models}
+          onModel={onModel}
+        />
       ))}
     </aside>
 );

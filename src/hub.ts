@@ -88,6 +88,8 @@ export class Hub {
    * reported once per round open by `reportLagging`.
    */
   private readonly awaiting = new Map<string, number>();
+  /** Most recently surfaced OpenCode question; a human's next plain message answers it. */
+  private pendingQuestionMember: string | null = null;
   /**
    * Active `/task` mode: agents relay to their peers on every reply until a
    * hard step cap, with a progress notice every `reportEvery` steps.
@@ -133,6 +135,11 @@ export class Hub {
   /** Current config; swapped in place by `reload`. */
   get cfg(): GroupConfig {
     return this.cfg_;
+  }
+
+  /** Member whose latest OpenCode question still awaits a human answer. */
+  get pendingQuestion(): string | null {
+    return this.pendingQuestionMember;
   }
 
   /**
@@ -182,7 +189,23 @@ export class Hub {
     text: string,
     source?: string,
     mode: "queue" | "steer" = "steer",
+    images?: GroupMessage["images"],
   ): void {
+    if (!source && !images?.length && this.pendingQuestionMember && !text.startsWith("/")) {
+      const memberName = this.pendingQuestionMember;
+      this.budget.openRound();
+      this.roundNo++;
+      this.receipted.clear();
+      const from = this.humanName();
+      this.append(from, [memberName], text, "human", this.roundNo);
+      void this.answerQuestion(memberName, text).then((ok) => {
+        if (ok && this.pendingQuestionMember === memberName) {
+          this.pendingQuestionMember = null;
+        }
+        this.notice.push({ level: ok ? "info" : "warn", text: ok ? `已在群聊中回答 ${memberName} 的问题` : `${memberName} 的问题回答失败；请重新发送答案` });
+      });
+      return;
+    }
 this.budget.openRound();
     this.roundNo++;
     this.receipted.clear(); // one "did not go out" receipt per member per round
@@ -194,17 +217,20 @@ this.budget.openRound();
     const to = (addressed ? mentions : source ? [source] : roster).filter(
       (name) => name !== from,
     );
+    if (images?.length && !source) {
+      to.splice(0, to.length, ...roster.filter((name) => name !== from));
+    }
     // Unaddressed window speech goes back nowhere (see the doc above).
     const targets = addressed || source === undefined ? to : [];
     // 谁掉队：被点名的人进入等待表；广播不进入（沉默是正常回答）。
     if (addressed) {
       for (const name of to) this.awaiting.set(name, this.roundNo);
     }
-    this.append(from, to, text, "human", this.roundNo);
+    this.append(from, to, text, "human", this.roundNo, false, images);
     // Human speech preempts at the next step boundary: a late reply to an
     // already-advanced conversation is worse than dropping the old task.
     // `/queue @x …` opts into mode=queue for a task that must finish intact.
-    this.deliver(from, targets, mode);
+    this.deliver(from, targets, mode, images);
     this.reportLagging();
   }
 
@@ -228,6 +254,13 @@ this.budget.openRound();
   agentReply(memberName: string, text: string): void {
     const parsed = splitRoundEcho(text);
     const body = parsed.text;
+    if (body.includes("❓ 提问")) {
+      this.pendingQuestionMember = memberName;
+      this.notice.push({
+        level: "info",
+        text: `❓ ${memberName} 有待回答的问题：请直接在群聊中回复，或使用 /answer @${memberName} <答案>`,
+      });
+    }
     const round = this.currentRound();
     const last = this.lastReplyRound.get(memberName);
     const late =
@@ -384,6 +417,9 @@ this.budget.openRound();
     }
     try {
       const ok = await adapter.answerQuestion(member, answer);
+      if (ok && this.pendingQuestionMember === memberName) {
+        this.pendingQuestionMember = null;
+      }
       if (!ok) this.warn(`${memberName} 当前没有待答提问`);
       return ok;
     } catch (error) {
@@ -654,6 +690,7 @@ this.budget.openRound();
     from: string,
     targets: string[],
     mode: "queue" | "steer",
+    images?: GroupMessage["images"],
   ): void {
     if (targets.length === 0) return;
     // Read once for every target: the history only grows between the
@@ -692,6 +729,10 @@ this.budget.openRound();
     for (const name of targets) {
       const member = this.cfg_.members.find((m) => m.name === name);
       if (!member) continue; // parseMentions only yields roster names
+      if (images?.length && member.type !== "opencode") {
+        this.receipt(from, `[GroupChat] ${name} 的适配器目前不支持图片输入；文字已记录，但图片未投递给该成员。`);
+        continue;
+      }
       const adapter = this.adapters[name];
       if (!adapter) {
         if (member.type !=="human") {
@@ -716,7 +757,7 @@ this.budget.openRound();
       // Advance synchronously so two deliveries in the same tick stay
       // incremental; the catch below rolls it back when delivery fails.
       this.delivered.set(name, history.length);
-      void adapter.deliver(member, envelope, mode, round).catch((error) => {
+      void adapter.deliver(member, envelope, mode, round, images).catch((error) => {
         // Roll the cursor back sothe messages this delivery never
         // carried are picked up by the next envelope instead of being
         // skipped forever. Advancing synchronously (ratherthan in a
@@ -740,6 +781,7 @@ this.budget.openRound();
     kind: "human" | "agent",
     round: number | null,
     late = false,
+    images?: GroupMessage["images"],
   ): void {
     const message: GroupMessage = {
       id: randomUUID(),
@@ -747,6 +789,7 @@ this.budget.openRound();
       from,
       to,
       text,
+      ...(images && images.length > 0 ? { images } : {}),
       kind,
       round,
       ...(late ? { late: true } : {}),
