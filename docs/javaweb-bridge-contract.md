@@ -40,6 +40,8 @@
 type MemberType = "opencode" | "codex" | "dsh" | "human";
 interface Member { name: string; type: MemberType; sessionId?: string }
 interface ModelRef { providerID: string; modelID: string }
+type MemberStatusKind = "stuck" | "awaiting_answer" | "awaiting_reply" | "running" | "idle";
+interface MemberStatus { kind: MemberStatusKind; detail: string } // 如 "45s 无进展" / "2m 前" / "已 1 轮"
 interface RoomInfo { id: string; name: string; members: number; messages: number }
 interface RoomDetail {
   id: string; name: string;
@@ -49,6 +51,7 @@ interface RoomDetail {
     sessionDir: string | null; model: ModelRef | null;
   }>;
   pendingQuestion: string | null;                 // 非空 = 有成员在等你回答（成员名）
+  memberStatuses: Record<string, MemberStatus>;   // 每个 agent 一个主状态，人类不出现
   budget: { active: boolean; used: number; max: number }; // 软阈值，超限只告警不拒投递
   messages: GroupMessage[];
 }
@@ -66,8 +69,11 @@ type ServerEvent =
   | { type: "rows";    roomId: string; rows: GroupMessage[] }     // 新增消息增量
   | { type: "notice";  roomId: string; notices: Notice[] }        // 系统提示增量
   | { type: "retract"; roomId: string; id: string }               // 某条消息被撤回
+  | { type: "status";  roomId: string; statuses: Record<string, MemberStatus> } // 仅状态变化时推送
   | { type: "rooms";   rooms: RoomInfo[] };                       // 房间/名册变化
 ```
+
+`MemberStatus.kind` 优先级：`stuck` > `awaiting_answer` > `awaiting_reply` > `running` > `idle`；后端聚合时取最高优先级一个，前端按 `detail` 渲染成 `🔴 卡住 · 45s 无进展` 这类单行文案。
 
 错误响应统一为 `{ "error": string }`（400 缺字段 / 404 未知房间或不可撤回 / 401 未授权 / 500 或 502 上游失败）。
 
