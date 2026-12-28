@@ -1553,3 +1553,45 @@ describe("adapter round tagging (inbox.delivered)", () => {
     await adapter.stop();
   });
 });
+
+describe("OpenCodeAdapter.status", () => {
+  it("tracks executing, last activity, stuck and question-form waiting", async () => {
+    const { adapter, fake } = setup([A], { stuckMs: 50 });
+    await adapter.start();
+    expect(adapter.status(A)).toEqual({
+      executing: false,
+      lastActiveAt: null,
+      stuck: false,
+      awaitingAnswer: false,
+    });
+
+    fake.push("session.execution.started", { sessionID: "s-a" });
+    const started = adapter.status(A);
+    expect(started.executing).toBe(true);
+    expect(started.stuck).toBe(false);
+    expect(started.lastActiveAt).not.toBeNull();
+
+    await new Promise((resolve) => setTimeout(resolve, 70));
+    expect(adapter.status(A).stuck).toBe(true);
+
+    // A pending question waits on the human, so it is not "stuck".
+    fake.push("form.created", {
+      form: {
+        id: "frm_s",
+        sessionID: "s-a",
+        metadata: { kind: "question" },
+        fields: [{ key: "q0", options: [{ value: "是", label: "是" }] }],
+      },
+    });
+    const asking = adapter.status(A);
+    expect(asking.awaitingAnswer).toBe(true);
+    expect(asking.stuck).toBe(false);
+
+    fake.push("session.execution.succeeded", { sessionID: "s-a" });
+    const done = adapter.status(A);
+    expect(done.executing).toBe(false);
+    expect(done.stuck).toBe(false);
+    expect(done.lastActiveAt).not.toBeNull(); // kept after execution ends
+    await adapter.stop();
+  });
+});

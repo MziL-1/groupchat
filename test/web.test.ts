@@ -334,6 +334,34 @@ const body = (await (await fetch(base + "/api/state")).json()) as any;
     expect(again.status).toBe(404);
   });
 
+  it("pushes a status SSE event on change and exposes memberStatuses on room detail", async () => {
+    const hub = env.runtimes[0]!.hub;
+    hub.cfg.members.push({ name: "agent", type: "opencode" as const });
+
+    const stream = collect(`${base}/api/events`, 700);
+    await sleep(150);
+
+    hub.humanSay("@agent 开工");
+
+    const detail = (await (
+      await fetch(`${base}/api/room/${DEFAULT_ROOM_ID}`)
+    ).json()) as any;
+    expect(detail.memberStatuses.agent).toMatchObject({
+      kind: "awaiting_reply",
+    });
+    expect(detail.memberStatuses.you).toBeUndefined(); // humans have no status line
+
+    const events = (await stream) as Array<{
+      type: string;
+      roomId: string;
+      statuses?: Record<string, { kind: string; detail: string }>;
+    }>;
+    const statusEvents = events.filter((event) => event.type === "status");
+    const statusEvent = statusEvents.at(-1);
+    expect(statusEvent?.roomId).toBe(DEFAULT_ROOM_ID);
+    expect(statusEvent?.statuses?.agent?.kind).toBe("awaiting_reply");
+  });
+
   it("plain speech reaches the hub and comes back over SSE", async () => {
     const stream = collect(`${base}/api/events`, 700);
     await sleep(150);

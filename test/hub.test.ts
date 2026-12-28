@@ -2,7 +2,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { GroupAdapter } from "../src/adapters/adapter";
+import type { GroupAdapter, MemberStatus as AdapterStatus } from "../src/adapters/adapter";
 import { History } from "../src/history";
 import { Hub } from "../src/hub";
 import { Memory } from "../src/memory";
@@ -1091,5 +1091,98 @@ describe("Hub 互认循环熔断（M4 loopGuard）", () => {
     expect(hub.loopGuardPaused).toBe(false);
     expect(hub.notice.some((n) => n.text.includes("互认循环"))).toBe(false);
     expect(fakes.get("b")!.deliveries).toHaveLength(4); // 任务广播 + 3 条点名
+  });
+});
+
+describe("Hub.memberStatuses（右栏状态行数据）", () => {
+  class StatusAdapter extends FakeAdapter {
+    current: AdapterStatus | null = null;
+    status(): AdapterStatus | null {
+      return this.current;
+    }
+  }
+
+  function setup() {
+    const history = new History(join(dir, "status.jsonl"));
+    const a = new StatusAdapter("a");
+    const b = new StatusAdapter("b");
+    const hub = new Hub(cfg([A, B, YOU]), { a, b }, history, new RoundBudget(5));
+    return { hub, a, b };
+  }
+
+  it("excludes humans and defaults to idle with empty detail", () => {
+    const { hub } = setup();
+    const statuses = hub.memberStatuses();
+    expect(Object.keys(statuses).sort()).toEqual(["a", "b"]);
+    expect(statuses.a).toEqual({ kind: "idle", detail: "" });
+  });
+
+  it("maps running / stuck / awaiting_answer / idle to the agreed kinds", () => {
+    const { hub, a } = setup();
+    a.current = {
+      executing: true,
+      lastActiveAt: Date.now() - 12_000,
+      stuck: false,
+      awaitingAnswer: false,
+    };
+    const running = hub.memberStatuses().a!;
+    expect(running.kind).toBe("running");
+    expect(running.detail).toMatch(/前活动$/);
+
+    a.current = {
+      executing: true,
+      lastActiveAt: Date.now() - 45_000,
+      stuck: true,
+      awaitingAnswer: false,
+    };
+    const stuck = hub.memberStatuses().a!;
+    expect(stuck.kind).toBe("stuck");
+    expect(stuck.detail).toMatch(/^\d+s 无进展$/);
+
+    a.current = {
+      executing: true,
+      lastActiveAt: Date.now() - 1_000,
+      stuck: false,
+      awaitingAnswer: true,
+    };
+    expect(hub.memberStatuses().a!.kind).toBe("awaiting_answer");
+
+    a.current = {
+      executing: false,
+      lastActiveAt: Date.now() - 3_600_000,
+      stuck: false,
+      awaitingAnswer: false,
+    };
+    const idle = hub.memberStatuses().a!;
+    expect(idle.kind).toBe("idle");
+    expect(idle.detail).toMatch(/前活动$/);
+  });
+
+  it("priority: stuck > awaiting_answer > awaiting_reply > running > idle", () => {
+    const { hub, a } = setup();
+    hub.humanSay("@a 请确认");
+    expect(hub.memberStatuses().a!.kind).toBe("awaiting_reply");
+    expect(hub.memberStatuses().a!.detail).toMatch(/^已 \d+ 轮$/);
+
+    a.current = {
+      executing: true,
+      lastActiveAt: Date.now(),
+      stuck: false,
+      awaitingAnswer: false,
+    };
+    expect(hub.memberStatuses().a!.kind).toBe("awaiting_reply");
+
+    a.current = { ...a.current, awaitingAnswer: true };
+    expect(hub.memberStatuses().a!.kind).toBe("awaiting_answer");
+
+    a.current = { ...a.current, stuck: true };
+    expect(hub.memberStatuses().a!.kind).toBe("stuck");
+  });
+
+  it("a surfaced question marks the member awaiting_answer without an adapter flag", () => {
+    const { hub } = setup();
+    hub.humanSay("开始");
+    hub.agentReply("a", "❓ 提问：选一个");
+    expect(hub.memberStatuses().a!.kind).toBe("awaiting_answer");
   });
 });
