@@ -472,3 +472,50 @@ export function createRoom(path: string, spec: RoomSpec): AppConfig {
     ];
   });
 }
+
+/** Explicit-id variant used by the JavaWeb bridge (`POST /api/rooms`). */
+export interface RoomCreateSpec extends RoomSpec {
+  id: string;
+}
+
+/**
+ * Persist a new room with a caller-chosen id (e.g. `proj-3`), used by the
+ * JavaWeb bridge. Rejects a duplicate id or a session another room already
+ * owns before writing anything; the config is reloaded and returned so the
+ * caller can reconcile live runtimes from it.
+ */
+export function createRoomWithId(
+  path: string,
+  spec: RoomCreateSpec,
+): AppConfig {
+  const id = spec.id.trim();
+  const name = spec.name.trim();
+  if (id === "") throw new Error("群聊 id 不能为空");
+  if (name === "") throw new Error("群聊名字不能为空");
+
+  return rewriteRooms(path, (rooms) => {
+    if (rooms.some((r) => r.id === id)) {
+      throw new Error(`群聊 id 已存在：${id}`);
+    }
+    for (const member of spec.members ?? []) {
+      if (member.sessionId === undefined) continue;
+      const owner = findSessionOwner(rooms, member.sessionId);
+      if (owner) {
+        throw new Error(
+          `该会话已在群聊「${owner.room.name}」：${owner.member.name}`,
+        );
+      }
+    }
+    return [
+      ...rooms,
+      {
+        id,
+        name,
+        maxTurns: spec.maxTurns ?? DEFAULT_MAX_TURNS,
+        contextHistoryCount:
+          spec.contextHistoryCount ?? DEFAULT_CONTEXT_HISTORY_COUNT,
+        members: spec.members ?? [],
+      },
+    ];
+  });
+}

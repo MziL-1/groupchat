@@ -12,7 +12,7 @@
 - 认证：所有 `/api/*` 需 `Authorization: Bearer <token>`；SSE 用 `?token=<token>`（`EventSource` 不能设请求头）。静态页面开放且不携带任何凭据。
 - 调用方向：**Vue 3 → Spring Boot → Node**。Node 的 token 只存 JavaWeb 后端，不下发浏览器；OpenCode 的 Basic 凭据也只留在 Node（`GET /api/models` 是代理，不透传凭据）。
 - 职责切分：JavaWeb 拥有登录/RBAC、缺陷状态机、项目知识库主数据、统计与审计；Node 只做「房间隔离 + 多 Agent 协同治理」，不读业务库、不做权限裁决。
-- **强隔离不变量**：`roomId` ↔ 一份 `group-history.<id>.jsonl` + 一份 `group-memory.<id>.jsonl` + 名册（`members`）；**一个 OpenCode `sessionId` 只属于一个房间**。JavaWeb 的 `project_id` / `personal_goal_id` 与 `roomId` 做 1:1 映射，建议 `proj:<projectId>`、`goal:<goalId>`，与内置 `default` 区分。
+- **强隔离不变量**：`roomId` ↔ 一份 `group-history.<id>.jsonl` + 一份 `group-memory.<id>.jsonl` + 名册（`members`）；**一个 OpenCode `sessionId` 只属于一个房间**。JavaWeb 的 `project_id` / `personal_goal_id` 与 `roomId` 做 1:1 映射，建议 `proj-<projectId>`、`goal-<goalId>`（`roomId` 只允许 `[A-Za-z0-9_-]{1,64}`：它直接拼进历史/记忆文件名，冒号在 Windows 上非法），与内置 `default` 区分。
 
 ## 2｜现有 HTTP 接口（零改动对接）
 
@@ -77,14 +77,14 @@ type ServerEvent =
 
 错误响应统一为 `{ "error": string }`（400 缺字段 / 404 未知房间或不可撤回 / 401 未授权 / 500 或 502 上游失败）。
 
-## 4｜扩展接口（W2/W3 建议，当前未实现）
+## 4｜扩展接口（W2/W3 建议，已实现）
 
-为免 JavaWeb 去读写 Node 的 `group.json` 文件，建议补两个房间级接口：
+为免 JavaWeb 去读写 Node 的 `group.json` 文件，补两个房间级接口（已落地于 `src/web/server.ts`，带 Bearer token 校验）：
 
 | 方法 | 路径 | 请求体 | 响应 | 说明 |
 |---|---|---|---|---|
-| POST | `/api/rooms` | `{ id, name, members: Member[], maxTurns?, contextHistoryCount? }` | `201 RoomInfo` | 原子持久化 `group.json` + `reconcile` 生效；**校验 `sessionId` 未被其他房间占用**，保证一会话一房间 |
-| GET / PUT | `/api/room/:id/memory` | GET 无；PUT `{ notes: Array<{ text: string, from?: string }> }` | `MemoryNote[]`（`{ id, ts, from, text }`） | 把 JavaWeb MySQL 中的**项目知识库**投影为房间共享记忆；现有 `addressing.ts` 会把 `Memory.render()` 自动附在每轮信封里，Agent 无需重复科普项目 |
+| POST | `/api/rooms` | `{ id, name, members: Member[], maxTurns?, contextHistoryCount? }` | `201 RoomInfo` | 原子持久化 `group.json` + `reconcile` 生效；`id` 非法/成员类型非法等 → 400；**`id` 已存在或 `sessionId` 已被其他房间占用 → 409**；成员名/会话在请求内重复 → 400 |
+| GET / PUT | `/api/room/:id/memory` | GET 无；PUT `{ notes: Array<{ text: string, from?: string }> }` | `MemoryNote[]`（`{ id, ts, from, text }`） | 把 JavaWeb MySQL 中的**项目知识库**投影为房间共享记忆（PUT 为全量替换，`from` 缺省用人类成员名/`you`，空 `text` → 400，未知房间 → 404）；现有 `addressing.ts` 会把 `Memory.render()` 自动附在每轮信封里，Agent 无需重复科普项目 |
 
 > 若 W2 先不扩接口，也可由 JavaWeb 写 `group.json` 后调 `/reload`、用 `/memory add` 逐条投影；但并发下易丢失更新，仅作临时方案。
 

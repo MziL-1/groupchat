@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from"node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { roomConfigView } from"../src/config";
 import { historyFileFor, History } from "../src/history";
 import { Hub } from "../src/hub";
+import { Memory, memoryFileFor } from "../src/memory";
 import { RoundBudget } from "../src/rounds";
 import type { PanelEnv, RoomRuntime } from "../src/rooms";
 import {
@@ -43,7 +44,14 @@ function runtimeFor(id: string, name: string): RoomRuntime {
     id,
     name,
     history,
-    hub: new Hub(shared(), {}, history, new RoundBudget(5)),
+    hub: new Hub(
+      shared(),
+      {},
+      history,
+      new RoundBudget(5),
+      undefined,
+      new Memory(join(dir, memoryFileFor(id))),
+    ),
   };
 }
 
@@ -113,6 +121,8 @@ beforeEach(async () => {
         {},
         new History(join(dir, historyFileFor(room.id))),
         new RoundBudget(room.maxTurns),
+        undefined,
+        new Memory(join(dir, memoryFileFor(room.id))),
       ),
     }),
 publishConfig: () => {},
@@ -166,6 +176,108 @@ const body = (await (await fetch(base + "/api/state")).json()) as any;
     expect(body.rooms).toHaveLength(1);
     expect(body.rooms[0]).toMatchObject({ id: DEFAULT_ROOM_ID });
     expect(body.initialRoomId).toBe(DEFAULT_ROOM_ID);
+  });
+
+  it("POST /api/rooms creates a room with explicit id, persists it and rejects conflicts", async () => {
+    const created = await post("/api/rooms", {
+      id: "proj-1",
+      name: "缺陷分诊群",
+      members: [
+        { name: "you", type: "human" },
+        { name: "agent", type: "opencode", sessionId: "ses_a" },
+      ],
+    });
+    expect(created.status).toBe(201);
+    expect(created.json).toEqual({
+      id: "proj-1",
+      name: "缺陷分诊群",
+      members: 2,
+      messages: 0,
+    });
+    const saved = JSON.parse(readFileSync(configPath, "utf8")) as any;
+    expect(saved.rooms.some((r: any) => r.id === "proj-1")).toBe(true);
+    expect(env.runtimes.some((r) => r.id === "proj-1")).toBe(true);
+    const state = (await (await fetch(base + "/api/state")).json()) as any;
+    expect(state.rooms.some((r: any) => r.id === "proj-1")).toBe(true);
+
+    // Duplicate room id → 409.
+    const dup = await post("/api/rooms", {
+      id: "proj-1",
+      name: "另一个",
+      members: [],
+    });
+    expect(dup.status).toBe(409);
+    // Session already owned by another room → 409.
+    const clash = await post("/api/rooms", {
+      id: "proj-2",
+      name: "另一个",
+      members: [{ name: "agent2", type: "opencode", sessionId: "ses_a" }],
+    });
+    expect(clash.status).toBe(409);
+    // Bad id / empty name / bad member type / colon in id → 400.
+    expect((await post("/api/rooms", { id: "bad id!", name: "x", members: [] })).status).toBe(400);
+    expect((await post("/api/rooms", { id: "proj-3", name: "", members: [] })).status).toBe(400);
+    expect(
+      (
+        await post("/api/rooms", {
+          id: "proj-3",
+          name: "x",
+          members: [{ name: "a", type: "robot" }],
+        })
+      ).status,
+    ).toBe(400);
+    expect((await post("/api/rooms", { id: "proj:3", name: "x", members: [] })).status).toBe(400);
+  });
+
+  it("GET/PUT /api/room/:id/memory projects and replaces the shared memory", async () => {
+    const put = await fetch(base + `/api/room/${DEFAULT_ROOM_ID}/memory`, {
+      method: "PUT",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        notes: [
+          { text: "模块：渲染在 src/render" },
+          { text: "负责人：开发 A", from: "lead" },
+        ],
+      }),
+    });
+    expect(put.status).toBe(200);
+    const stored = (await put.json()) as any;
+    expect(stored).toHaveLength(2);
+    expect(stored[0]).toMatchObject({
+      text: "模块：渲染在 src/render",
+      from: "you",
+    });
+    expect(stored[1]).toMatchObject({ text: "负责人：开发 A", from: "lead" });
+    expect(typeof stored[0].id).toBe("string");
+    expect(typeof stored[0].ts).toBe("number");
+
+    const got = (await (
+      await fetch(base + `/api/room/${DEFAULT_ROOM_ID}/memory`)
+    ).json()) as any;
+    expect(got).toEqual(stored);
+
+    // Full replacement: a second PUT with one note leaves exactly one.
+    const put2 = await fetch(base + `/api/room/${DEFAULT_ROOM_ID}/memory`, {
+      method: "PUT",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ notes: [{ text: "只保留这一条" }] }),
+    });
+    expect(put2.status).toBe(200);
+    const got2 = (await (
+      await fetch(base + `/api/room/${DEFAULT_ROOM_ID}/memory`)
+    ).json()) as any;
+    expect(got2).toHaveLength(1);
+    expect(got2[0].text).toBe("只保留这一条");
+
+    // Blank note → 400; unknown room → 404.
+    const bad = await fetch(base + `/api/room/${DEFAULT_ROOM_ID}/memory`, {
+      method: "PUT",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ notes: [{ text: "   " }] }),
+    });
+    expect(bad.status).toBe(400);
+    const missing = await fetch(base + "/api/room/nope/memory");
+    expect(missing.status).toBe(404);
   });
 
   it("broadcasts a roster refresh when a member's model changes", async () => {

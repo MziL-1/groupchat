@@ -514,6 +514,11 @@ this.budget.openRound();
     return this.loopPaused;
   }
 
+  /** 房间共享记忆实例（供 Web 扩展接口读写；测试可注入）。 */
+  get memoryStore(): Memory | undefined {
+    return this.memory;
+  }
+
   /**
    * 每个 agent 成员的当前状态：与前端共用 `MemberStatus` 形状与优先级
    * （卡住 > 等你回答 > 等回复 > 执行中 > 空闲），人类成员不在结果里。

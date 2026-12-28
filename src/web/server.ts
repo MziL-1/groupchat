@@ -7,9 +7,10 @@ import { readFile } from "node:fs/promises";
 import { extname, join, normalize, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { basicAuthHeader } from "../adapters/opencode.js";
+import { createRoomWithId, roomView } from "../config.js";
 import type { ServerEvent } from "./events.js";
-import { roomView } from "../config.js";
-import type{ GroupMessage } from "../history.js";
+import type { GroupMessage } from "../history.js";
+import { Memory, memoryFileFor } from "../memory.js";
 import {
   listOpenCodeSessions,
   type SessionCache,
@@ -17,6 +18,7 @@ import {
 } from "../opencodeSessions.js";
 import {
   createRoomNav,
+  reconcile,
   type PanelEnv,
   type RoomInfo,
   type RoomRuntime,
@@ -144,6 +146,130 @@ function images(body: unknown): NonNullable<GroupMessage["images"]> {
 
 function isRecord(value: unknown): value is Record<string, unknown>{
   return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+/** Route-level HTTP error with an explicit status (400/409/...). */
+class HttpError extends Error {
+  constructor(
+    readonly status: number,
+    message: string,
+  ) {
+    super(message);
+  }
+}
+
+const ROOM_ID_PATTERN = /^[A-Za-z0-9_-]{1,64}$/;
+const MEMBER_TYPES = new Set(["opencode", "codex", "dsh", "human"]);
+
+/** Validate `POST /api/rooms` body into a room spec (throws HttpError 400). */
+function parseRoomCreate(body: unknown): {
+  id: string;
+  name: string;
+  members: Member[];
+  maxTurns?: number;
+  contextHistoryCount?: number;
+} {
+  if (!isRecord(body)) throw new HttpError(400, "body must be a JSON object");
+  const id = typeof body.id === "string" ? body.id.trim() : "";
+  const name = typeof body.name === "string" ? body.name.trim() : "";
+  if (id === "") throw new HttpError(400, 'missing "id"');
+  if (!ROOM_ID_PATTERN.test(id)) {
+    throw new HttpError(
+      400,
+      'invalid "id": use 1-64 characters of letters, digits, "_" or "-"',
+    );
+  }
+  if (name === "") throw new HttpError(400, 'missing "name"');
+  const rawMembers = body.members ?? [];
+  if (!Array.isArray(rawMembers)) {
+    throw new HttpError(400, '"members" must be an array');
+  }
+  const members: Member[] = [];
+  const names = new Set<string>();
+  const sessions = new Set<string>();
+  for (const [index, raw] of rawMembers.entries()) {
+    if (!isRecord(raw)) {
+      throw new HttpError(400, `members[${index}] must be an object`);
+    }
+    const memberName = typeof raw.name === "string" ? raw.name.trim() : "";
+    if (memberName === "") {
+      throw new HttpError(400, `members[${index}].name must be non-empty`);
+    }
+    const type = typeof raw.type === "string" ? raw.type : "";
+    if (!MEMBER_TYPES.has(type)) {
+      throw new HttpError(
+        400,
+        `members[${index}].type is invalid: ${JSON.stringify(type)}`,
+      );
+    }
+    if (names.has(memberName)) {
+      throw new HttpError(400, `duplicate member name: ${memberName}`);
+    }
+    names.add(memberName);
+    const member: Member = { name: memberName, type: type as Member["type"] };
+    if (raw.sessionId !== undefined) {
+      if (typeof raw.sessionId !== "string" || raw.sessionId.trim() === "") {
+        throw new HttpError(
+          400,
+          `members[${index}].sessionId must be a non-empty string`,
+        );
+      }
+      const sessionId = raw.sessionId.trim();
+      if (sessions.has(sessionId)) {
+        throw new HttpError(400, `duplicate sessionId: ${sessionId}`);
+      }
+      sessions.add(sessionId);
+      member.sessionId = sessionId;
+    }
+    members.push(member);
+  }
+  const out: {
+    id: string;
+    name: string;
+    members: Member[];
+    maxTurns?: number;
+    contextHistoryCount?: number;
+  } = { id, name, members };
+  for (const field of ["maxTurns", "contextHistoryCount"] as const) {
+    const value = body[field];
+    if (value === undefined) continue;
+    const min = field === "maxTurns" ? 1 : 0;
+    if (typeof value !== "number" || !Number.isInteger(value) || value < min) {
+      throw new HttpError(400, `"${field}" must be an integer >= ${min}`);
+    }
+    out[field] = value;
+  }
+  return out;
+}
+
+/** Validate `PUT /api/room/:id/memory` body (throws HttpError 400). */
+function parseMemoryNotes(
+  body: unknown,
+  defaultFrom: string,
+): Array<{ text: string; from: string }> {
+  if (!isRecord(body) || !Array.isArray(body.notes)) {
+    throw new HttpError(400, 'missing "notes" array');
+  }
+  return body.notes.map((item, index) => {
+    if (
+      !isRecord(item) ||
+      typeof item.text !== "string" ||
+      item.text.trim() === ""
+    ) {
+      throw new HttpError(
+        400,
+        `notes[${index}].text must be a non-empty string`,
+      );
+    }
+    if (item.from !== undefined && typeof item.from !== "string") {
+      throw new HttpError(400, `notes[${index}].from must be a string`);
+    }
+    const from =
+      typeof item.from === "string" && item.from.trim() !== ""
+        ? item.from.trim()
+        : defaultFrom;
+    return { text: item.text.trim(), from };
+  });
 }
 
 /**
@@ -335,7 +461,7 @@ export async function startWebServer(
   const server = createServer((req, res) => {
     void route(req, res).catch((error: unknown) => {
       if (!res.headersSent) {
-        sendJson(res, 500, {
+        sendJson(res, error instanceof HttpError ? error.status : 500, {
           error: error instanceof Error ? error.message : String(error),
         });
       } else {
@@ -386,6 +512,36 @@ export async function startWebServer(
       });
       return;
 }
+
+    if (req.method === "POST" && path === "/api/rooms") {
+      const body = await readBody(req);
+      const spec = parseRoomCreate(body);
+      if (env.runtimes.some((runtime) => runtime.id === spec.id)) {
+        sendJson(res, 409, { error: `room id already exists: ${spec.id}` });
+        return;
+      }
+      const owners = new Map<string, string>();
+      for (const runtime of env.runtimes) {
+        for (const member of runtime.hub.cfg.members) {
+          if (member.sessionId !== undefined) {
+            owners.set(member.sessionId, runtime.id);
+          }
+        }
+      }
+      for (const member of spec.members) {
+        if (member.sessionId !== undefined && owners.has(member.sessionId)) {
+          sendJson(res, 409, {
+            error: `session ${member.sessionId} already belongs to room ${owners.get(member.sessionId)}`,
+          });
+          return;
+        }
+      }
+      const app = createRoomWithId(env.configPath, spec);
+      reconcile(env, app);
+      const runtime = env.runtimes.find((r) => r.id === spec.id)!;
+      sendJson(res, 201, roomInfo(runtime));
+      return;
+    }
 
     const roomMatch = /^\/api\/room\/([^/]+)(?:\/(message|retract))?$/.exec(path);
     if (roomMatch) {
@@ -450,6 +606,29 @@ export async function startWebServer(
         );
         return;
       }
+    }
+
+    const memoryMatch = /^\/api\/room\/([^/]+)\/memory$/.exec(path);
+    if (memoryMatch) {
+      const target = room(memoryMatch[1]!);
+      if (!target) {
+        sendJson(res, 404, { error: `unknown room:${memoryMatch[1]}` });
+        return;
+      }
+      const store = target.hub.memoryStore ?? new Memory(memoryFileFor(target.id));
+      if (req.method === "GET") {
+        sendJson(res, 200, store.all());
+        return;
+      }
+      if (req.method === "PUT") {
+        const body = await readBody(req);
+        const human =
+          target.hub.cfg.members.find((m) => m.type === "human")?.name ?? "you";
+        sendJson(res, 200, store.replace(parseMemoryNotes(body, human)));
+        return;
+      }
+      sendJson(res, 405, { error: `cannot ${req.method} ${path}` });
+      return;
     }
 
     if (req.method === "GET" && path === "/api/sessions") {

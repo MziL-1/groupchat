@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { appendFileSync, readFileSync } from "node:fs";
+import { appendFileSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { DEFAULT_ROOM_ID } from "./types.js";
 
 /** One entry in a room's shared knowledge base. */
@@ -79,6 +79,29 @@ export class Memory {
         note.text.toLowerCase().includes(needle) ||
         note.from.toLowerCase().includes(needle),
     );
+  }
+
+  /**
+   * Full-replacement rewrite (used by the JavaWeb knowledge-base projection:
+   * `PUT /api/room/:id/memory`). Every note gets a fresh id and timestamp;
+   * the file is replaced atomically via a temp file + rename so a failed
+   * write can never truncate the existing notes.
+   */
+  replace(
+    notes: ReadonlyArray<{ text: string; from?: string }>,
+  ): MemoryNote[] {
+    const now = Date.now();
+    const stored: MemoryNote[] = notes.map((note) => ({
+      id: randomUUID(),
+      ts: now,
+      from: note.from !== undefined && note.from.trim() !== "" ? note.from.trim() : "you",
+      text: note.text.trim(),
+    }));
+    const body = stored.map((note) => `${JSON.stringify(note)}\n`).join("");
+    const tmp = `${this.file}.tmp-${randomUUID()}`;
+    writeFileSync(tmp, body, "utf8");
+    renameSync(tmp, this.file);
+    return stored;
   }
 
   /**
