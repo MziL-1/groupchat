@@ -1,5 +1,5 @@
-import { Markdown } from "./markdown.js";
 import { initial, memberColor } from "./palette.js";
+import { TypewriterText } from "./typewriter.js";
 import { addressesHuman, roundLabel } from "../render/message.js";
 
 /** One line of the message flow — a group message or a system line. */
@@ -16,6 +16,8 @@ export interface Row {
   late?: boolean;
   /** Retracted by the human — shown as a placeholder, excluded from envelopes. */
   retracted?: boolean;
+  /** True for agent rows delivered live by SSE — reveal with a typewriter. */
+  animate?: boolean;
   images?: Array<{ name: string; mimeType: string; data: string }>;
 }
 
@@ -67,10 +69,12 @@ export function MessageList({
   rows,
   human,
   onRetract,
+  onTypingTick,
 }: {
   rows: Row[];
   human: string;
   onRetract?: (id: string) => void;
+  onTypingTick?: () => void;
 }) {
     if (rows.length === 0) {
     return <p className="messages__empty">还没有消息，说点什么吧</p>;
@@ -167,7 +171,11 @@ export function MessageList({
                   <span className="msg__retracted">已撤回</span>
                 ) : (
                   <>
-                    <Markdown text={row.text} />
+                    <TypewriterText
+                      text={row.text}
+                      animate={row.animate}
+                      onTick={onTypingTick}
+                    />
                     {row.images?.map((image, index) => <img key={`${image.name}-${index}`} className="msg__image" src={image.data} alt={image.name} />)}
                   </>
                 )}

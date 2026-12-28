@@ -371,6 +371,18 @@ font-weight: 600;
   word-break: break-word;
 }
 
+/* Blinking caret while a newly arrived agent reply types itself out. */
+.msg__caret {
+  display: inline-block;
+  margin-left: 2px;
+  color: var(--accent);
+  animation: caret-blink 0.8s steps(1) infinite;
+}
+
+@keyframes caret-blink {
+  50% { opacity: 0; }
+}
+
 /* Highlighted: an agent message that @-ed you. */
 .msg--agent.msg--at {
   background: var(--accent-tint);
@@ -704,11 +716,16 @@ border-bottom: none;
 }
 
 .member__model,
-.member__session {
+.member__session,
+.member__status {
   display: block;
   color: var(--text-dim);
   font-size: 12px;
   margin-top: 3px;
+}
+
+.member__status {
+  color: var(--text);
 }
 
 .composer__attachments {

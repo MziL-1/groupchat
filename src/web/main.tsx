@@ -5,6 +5,7 @@ import { request, reason, succeeded, authToken, type SubmitResult } from "./api.
 import type { ServerEvent } from "./events.js";
 import { Composer} from "./composer.js";
 import { AddMemberDialog, NewRoomDialog } from "./dialogs.js";
+import type { MemberStatus } from "./memberStatus.js";
 import { MessageList, type Row } from "./messageList.js";
 import{ Members, type RoomDetail } from "./members.js";
 import { QuestionPanel } from "./questionPanel.js";
@@ -49,7 +50,7 @@ function toRow(message: {
   late?: boolean;
   retracted?: boolean;
   images?: Array<{ name: string; mimeType: string; data: string }>;
-}): Row {
+}, animate?: boolean): Row {
   return {
     id: message.id,
     kind: message.kind,
@@ -60,6 +61,7 @@ function toRow(message: {
     late: message.late,
     retracted: message.retracted,
     images: message.images,
+    animate,
   };
 }
 
@@ -84,7 +86,10 @@ function App() {
   const rowsRef = useRef<Row[]>([]);
   rowsRef.current = rows;
   const [following, setFollowing] = useState(true);
+  const followingRef = useRef(true);
+  followingRef.current = following;
   const [answering, setAnswering] = useState<string | null>(null);
+  const [statuses, setStatuses] = useState<Record<string, MemberStatus>>({});
   const answeringRef = useRef<string | null>(null);
   activeRef.current = activeId;
   detailRef.current = detail;
@@ -144,6 +149,11 @@ function App() {
       }
       if (payload.roomId !== activeRef.current) return;
 
+      if (payload.type === "status") {
+        setStatuses(payload.statuses);
+        return;
+      }
+
       if (payload.type === "rows") {
         const fresh = payload.rows;
         const seen = new Set(rowsRef.current.map((row) => row.id));
@@ -157,7 +167,9 @@ function App() {
         }
         setRows((prev) => {
           const have = new Set(prev.map((row) => row.id));
-          const freshAdded = fresh.filter((m) => !have.has(m.id)).map(toRow);
+          const freshAdded = fresh
+            .filter((m) => !have.has(m.id))
+            .map((m) => toRow(m, true));
           return freshAdded.length === 0 ? prev : [...prev, ...freshAdded];
         });
         return;
@@ -198,15 +210,17 @@ function App() {
     incoming.current = [];
     setRows([]);
     setDetail(null);
+    setStatuses({});
     (async () => {
       try {
       const next = await fetchDetail(activeId);
       if (dead) return;
       answeringRef.current = next.pendingQuestion ?? null;
       setAnswering(answeringRef.current);
-      const fetched = next.messages.map(toRow);
+      const fetched = next.messages.map((m) => toRow(m));
         const seen = new Set(fetched.map((row) => row.id));
         setRows([...fetched, ...incoming.current.filter((r) => !seen.has(r.id))]);
+        setStatuses(next.memberStatuses ?? {});
         setDetail(next);
         localStorage.setItem(ROOM_KEY, activeId);
       } catch (e) {
@@ -242,6 +256,13 @@ function App() {
     const node = scroller.current;
     if (node) node.scrollTop = node.scrollHeight;
     setFollowing(true);
+  }, []);
+
+  /** Keep the bottom in view as a typewriter reply grows in height. */
+  const onTypingTick = useCallback(() => {
+    if (!followingRef.current) return;
+    const node = scroller.current;
+    if (node) node.scrollTop = node.scrollHeight;
   }, []);
 
   useEffect(() => {
@@ -394,7 +415,12 @@ function App() {
       />
       <div className="chat">
         <div className="messages"ref={scroller} onScroll={onScroll}>
-          <MessageList rows={rows} human={human} onRetract={(id) => void retract(id)} />
+          <MessageList
+            rows={rows}
+            human={human}
+            onRetract={(id) => void retract(id)}
+            onTypingTick={onTypingTick}
+          />
         </div>
         {!following && (
           <button type="button" className="chat__jump" onClick={jumpToLatest}>
@@ -416,6 +442,7 @@ function App() {
       </div>
       <Members
         detail={detail}
+        statuses={statuses}
         onAdd={() => setDialog("add")}
         onReload={() => void submit("/reload")}
         onModel={(name: string, ref: string) => void changeModel(name, ref)}

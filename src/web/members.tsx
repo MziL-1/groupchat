@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import type { RoomInfo } from "../rooms.js";
 import { authHeaders } from "./api.js";
+import { formatMemberStatus, type MemberStatus } from "./memberStatus.js";
 import { ModelSelect, type ModelEntry } from "./modelSelect.js";
 
 interface Budget {
@@ -24,6 +25,7 @@ export interface RoomDetail {
   name: string;
   members: MemberInfo[];
   pendingQuestion?: string | null;
+  memberStatuses?: Record<string, MemberStatus>;
   budget: Budget;
   messages: Array<{
     id: string;
@@ -37,10 +39,12 @@ export interface RoomDetail {
 function MemberRow({
   member,
   models,
+  status,
   onModel,
 }: {
   member: MemberInfo;
   models: ModelEntry[] | null;
+  status?: MemberStatus;
   onModel: (name: string, ref: string) => void;
 }) {
   if (member.type === "human") {
@@ -56,6 +60,9 @@ return (
 <div className="member">
       <span className="member__name">{member.name}</span>
 <span className="member__type">{member.type}</span>
+      {status !== undefined && (
+        <span className="member__status">{formatMemberStatus(status)}</span>
+      )}
       <ModelSelect
         value={member.model}
         models={models}
@@ -79,11 +86,14 @@ return (
 /** The right-hand column: round budget plus the active room's roster. */
 export function Members({
   detail,
+  statuses,
   onAdd,
   onReload,
   onModel,
 }: {
   detail: RoomDetail | null;
+  /** One primary status per agent name; absent until the server pushes them. */
+  statuses?: Record<string, MemberStatus>;
   onAdd: () => void;
   onReload: () => void;
   onModel: (name: string, ref: string) => void;
@@ -145,6 +155,7 @@ export function Members({
           key={member.name}
           member={member}
           models={models}
+          status={statuses?.[member.name]}
           onModel={onModel}
         />
       ))}
