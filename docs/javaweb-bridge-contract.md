@@ -92,13 +92,13 @@ type ServerEvent =
 
 | 步骤 | JavaWeb 侧（业务权威） | Node 侧调用 |
 |---|---|---|
-| 0. 项目建档（一次性） | 存项目/版本/技术栈/模块与负责人清单到 MySQL 项目知识库 | 建 `proj:<id>` 房间（`POST /api/rooms`）；`PUT /api/room/:id/memory` 投影知识库；可选 `@分诊Agent 熟悉项目` |
+| 0. 项目建档（一次性） | 存项目/版本/技术栈/模块与负责人清单到 MySQL 项目知识库 | 建 `proj-<id>` 房间（`POST /api/rooms`）；`PUT /api/room/:id/memory` 投影知识库；可选 `@分诊Agent 熟悉项目` |
 | 1. 提缺陷 | 缺陷单 + 截图落库，状态「待分诊」 | `POST /api/room/:id/message { text: "@分诊Agent 缺陷 #<id> …", images }` |
 | 2. 预分诊 + 一键裁决 | 负责人点「采纳 / 改派 / 改优先级 / 合并」，写 `待分诊 → 已分诊`；**最终裁决权只在 JavaWeb**，Agent 不能直接改状态机 | 订阅 SSE `rows` 取建议；信息不足时按 `pendingQuestion` 显示回答入口，用 `/answer @<成员> <答案>` 回投；裁决结果以普通 `@` 消息发回房间 |
 | 3. 协作修复 | 开发认领、提交；`@` 提问与图片走房间 | `POST .../message`；误发用 `POST .../retract`（SSE `retract` 同步前端「已撤回」） |
 | 4. 验收关单 | 负责人点「通过 / 打回」，写状态机与迭代统计 | 复查 Agent 的回归清单经 SSE `rows` 展示；统计只由 JavaWeb 汇总，不从聊天记录反推 |
 
-**个人协作空间**：复用同一套接口，`roomId = goal:<id>`；用 `/task <目标>` 启动规划与自主接力、`/task stop`、`/interrupt @<成员>`、问答与图文输入；结果导出由 JavaWeb 从 `GET /api/room/:id` + SSE 增量汇总。没有审批链和角色分派，重点是任务拆解与结果收敛。
+**个人协作空间**：复用同一套接口，`roomId = goal-<id>`；用 `/task <目标>` 启动规划与自主接力、`/task stop`、`/interrupt @<成员>`、问答与图文输入；结果导出由 JavaWeb 从 `GET /api/room/:id` + SSE 增量汇总。没有审批链和角色分派，重点是任务拆解与结果收敛。
 
 ## 6｜可靠性与边界
 
