@@ -229,6 +229,129 @@ const body = (await (await fetch(base + "/api/state")).json()) as any;
     expect((await post("/api/rooms", { id: "proj:3", name: "x", members: [] })).status).toBe(400);
   });
 
+  /** Fake OpenCode session API for `agentSessions` tests. */
+  function fakeOpenCodeFetch(opts?: { failAt?: number; calls?: string[] }): typeof fetch {
+    let created = 0;
+    return (async (input: any, init?: any) => {
+      const url = String(input);
+      const method = String((init as RequestInit)?.method ?? "GET");
+      opts?.calls?.push(`${method} ${url}`);
+      if (url.endsWith("/api/session") && method === "POST") {
+        created += 1;
+        if (opts?.failAt === created) {
+          return new Response("boom", { status: 500 });
+        }
+        return new Response(
+          JSON.stringify({ data: { id: `ses_new_${created}` } }),
+          {
+            status: 200,
+            headers: { "content-type": "application/json" },
+          },
+        );
+      }
+      if (/\/api\/session\/[^/]+\/model$/.test(url) && method === "POST") {
+        return new Response("{}", { status: 200 });
+      }
+      if (/\/api\/session\/[^/]+$/.test(url) && method === "DELETE") {
+        return new Response(null, { status: 204 });
+      }
+      return new Response("{}", { status: 200 });
+    }) as unknown as typeof fetch;
+  }
+
+  async function restartWithOpenCode(fetchFn: typeof fetch): Promise<void> {
+    await server.close();
+    server = await startWebServer({ env, port: 0, fetchFn });
+    base = server.url;
+  }
+
+  it("POST /api/rooms agentSessions creates dedicated agent sessions and pins the model", async () => {
+    const calls: string[] = [];
+    env.runtimes[0]!.hub.cfg.opencode.model = {
+      providerID: "test-provider",
+      modelID: "test-model",
+    };
+    await restartWithOpenCode(fakeOpenCodeFetch({ calls }));
+
+    const created = await post("/api/rooms", {
+      id: "proj-7",
+      name: "项目建档房间",
+      members: [{ name: "you", type: "human" }],
+      agentSessions: 2,
+    });
+    expect(created.status).toBe(201);
+    expect(created.json).toMatchObject({
+      id: "proj-7",
+      members: 3,
+      messages: 0,
+    });
+
+    const detail = (await (
+      await fetch(`${base}/api/room/proj-7`)
+    ).json()) as any;
+    expect(detail.members.map((m: any) => m.name)).toEqual([
+      "you",
+      "agent-1",
+      "agent-2",
+    ]);
+    expect(detail.members[1].sessionId).toBe("ses_new_1");
+    expect(detail.members[2].sessionId).toBe("ses_new_2");
+    expect(calls.filter((c) => c === "POST http://127.0.0.1:9/api/session")).toHaveLength(2);
+    expect(calls).toContain("POST http://127.0.0.1:9/api/session/ses_new_1/model");
+    expect(calls).toContain("POST http://127.0.0.1:9/api/session/ses_new_2/model");
+  });
+
+  it("POST /api/rooms validates agentSessions and checks id conflict before creating sessions", async () => {
+    const calls: string[] = [];
+    await restartWithOpenCode(fakeOpenCodeFetch({ calls }));
+    for (const bad of [-1, 5, 1.5, "2"]) {
+      const res = await post("/api/rooms", {
+        id: "proj-8",
+        name: "x",
+        members: [],
+        agentSessions: bad,
+      });
+      expect(res.status).toBe(400);
+    }
+    const conflict = await post("/api/rooms", {
+      id: DEFAULT_ROOM_ID,
+      name: "x",
+      members: [],
+      agentSessions: 2,
+    });
+    expect(conflict.status).toBe(409);
+    expect(calls).toHaveLength(0); // no orphan sessions
+  });
+
+  it("POST /api/rooms rolls back sessions on name collision or OpenCode failure", async () => {
+    const calls: string[] = [];
+    await restartWithOpenCode(fakeOpenCodeFetch({ calls }));
+
+    const collision = await post("/api/rooms", {
+      id: "proj-9",
+      name: "x",
+      members: [{ name: "agent-2", type: "human" }],
+      agentSessions: 2,
+    });
+    expect(collision.status).toBe(400);
+    expect(calls).toContain("DELETE http://127.0.0.1:9/api/session/ses_new_1");
+    expect(env.runtimes.some((r) => r.id === "proj-9")).toBe(false);
+
+    const failCalls: string[] = [];
+    await restartWithOpenCode(fakeOpenCodeFetch({ failAt: 2, calls: failCalls }));
+    const failed = await post("/api/rooms", {
+      id: "proj-10",
+      name: "x",
+      members: [],
+      agentSessions: 2,
+    });
+    expect(failed.status).toBe(502);
+    expect(failCalls).toContain("DELETE http://127.0.0.1:9/api/session/ses_new_1");
+    expect(env.runtimes.some((r) => r.id === "proj-10")).toBe(false);
+    const saved = JSON.parse(readFileSync(configPath, "utf8")) as any;
+    expect(saved.rooms?.some((r: any) => r.id === "proj-10") ?? false).toBe(false);
+  });
+
   it("GET/PUT /api/room/:id/memory projects and replaces the shared memory", async () => {
     const put = await fetch(base + `/api/room/${DEFAULT_ROOM_ID}/memory`, {
       method: "PUT",

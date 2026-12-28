@@ -57,6 +57,8 @@ export interface WebServerOptions {
    * "no token".
    */
   token?: string;
+  /** Injected HTTP client for OpenCode session creation (tests). */
+  fetchFn?: typeof fetch;
 }
 
 export interface WebServer {
@@ -160,12 +162,110 @@ class HttpError extends Error {
 
 const ROOM_ID_PATTERN = /^[A-Za-z0-9_-]{1,64}$/;
 const MEMBER_TYPES = new Set(["opencode", "codex", "dsh", "human"]);
+const MAX_AGENT_SESSIONS = 4;
+
+function opencodeHeaders(opencode: AppConfig["opencode"]): Record<string, string> {
+  const headers: Record<string, string> = { "content-type": "application/json" };
+  const auth = basicAuthHeader(opencode.auth);
+  if (auth) headers.authorization = auth;
+  return headers;
+}
+
+/** Best-effort rollback of freshly created OpenCode sessions. */
+async function rollbackAgentSessions(
+  ids: readonly string[],
+  opencode: AppConfig["opencode"],
+  fetchFn: typeof fetch,
+): Promise<void> {
+  if (ids.length === 0) return;
+  const baseUrl = opencode.baseUrl.replace(/\/+$/, "");
+  const headers = opencodeHeaders(opencode);
+  for (const id of [...ids].reverse()) {
+    try {
+      await fetchFn(`${baseUrl}/api/session/${id}`, {
+        method: "DELETE",
+        headers,
+      });
+    } catch {
+      /* best effort */
+    }
+  }
+}
+
+/**
+ * Create `count` dedicated OpenCode sessions for a new room, named
+ * `agent-1`..`agent-N`. On any failure the created sessions are rolled back
+ * so a failed room creation never leaves orphan sessions behind.
+ */
+async function createAgentMembers(
+  count: number,
+  takenNames: Set<string>,
+  opencode: AppConfig["opencode"],
+  fetchFn: typeof fetch,
+): Promise<{ members: Member[]; ids: string[] }> {
+  const members: Member[] = [];
+  const ids: string[] = [];
+  const baseUrl = opencode.baseUrl.replace(/\/+$/, "");
+  const headers = opencodeHeaders(opencode);
+  for (let i = 1; i <= count; i++) {
+    const name = `agent-${i}`;
+    if (takenNames.has(name)) {
+      await rollbackAgentSessions(ids, opencode, fetchFn);
+      throw new HttpError(400, `generated agent name collides with a member: ${name}`);
+    }
+    let sid: string;
+    try {
+      const res = await fetchFn(`${baseUrl}/api/session`, {
+        method: "POST",
+        headers,
+        body: JSON.stringify({ location: { directory: process.cwd() } }),
+      });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const body = (await res.json().catch(() => null)) as {
+        data?: { id?: string };
+      } | null;
+      sid = typeof body?.data?.id === "string" ? body.data.id : "";
+      if (sid === "") throw new Error("missing data.id");
+    } catch (error) {
+      await rollbackAgentSessions(ids, opencode, fetchFn);
+      throw new HttpError(
+        502,
+        `创建 Agent 会话失败（${name}）：${error instanceof Error ? error.message : String(error)}`,
+      );
+    }
+    ids.push(sid);
+    if (opencode.model) {
+      try {
+        const res = await fetchFn(`${baseUrl}/api/session/${sid}/model`, {
+          method: "POST",
+          headers,
+          body: JSON.stringify({
+            model: {
+              id: opencode.model.modelID,
+              providerID: opencode.model.providerID,
+            },
+          }),
+        });
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      } catch (error) {
+        await rollbackAgentSessions(ids, opencode, fetchFn);
+        throw new HttpError(
+          502,
+          `Agent 会话钉模失败（${name}）：${error instanceof Error ? error.message : String(error)}`,
+        );
+      }
+    }
+    members.push({ name, type: "opencode", sessionId: sid });
+  }
+  return { members, ids };
+}
 
 /** Validate `POST /api/rooms` body into a room spec (throws HttpError 400). */
 function parseRoomCreate(body: unknown): {
   id: string;
   name: string;
   members: Member[];
+  agentSessions: number;
   maxTurns?: number;
   contextHistoryCount?: number;
 } {
@@ -223,13 +323,26 @@ function parseRoomCreate(body: unknown): {
     }
     members.push(member);
   }
+  const agentSessions = body.agentSessions ?? 0;
+  if (
+    typeof agentSessions !== "number" ||
+    !Number.isInteger(agentSessions) ||
+    agentSessions < 0 ||
+    agentSessions > MAX_AGENT_SESSIONS
+  ) {
+    throw new HttpError(
+      400,
+      `"agentSessions" must be an integer between 0 and ${MAX_AGENT_SESSIONS}`,
+    );
+  }
   const out: {
     id: string;
     name: string;
     members: Member[];
+    agentSessions: number;
     maxTurns?: number;
     contextHistoryCount?: number;
-  } = { id, name, members };
+  } = { id, name, members, agentSessions };
   for (const field of ["maxTurns", "contextHistoryCount"] as const) {
     const value = body[field];
     if (value === undefined) continue;
@@ -284,7 +397,7 @@ function parseMemoryNotes(
 export async function startWebServer(
   opts: WebServerOptions,
 ): Promise<WebServer>{
-  const { env, port, host = "127.0.0.1", token } = opts;
+  const { env, port, host = "127.0.0.1", token, fetchFn = fetch } = opts;
   /**
    * Fail closed BEFORE binding:a wide host without a token would hand
    * the network the group's controls (send messages, read every
@@ -536,8 +649,28 @@ export async function startWebServer(
           return;
         }
       }
-      const app = createRoomWithId(env.configPath, spec);
-      reconcile(env, app);
+      const opencode = asAppConfig().opencode;
+      const { members: generated, ids: createdIds } =
+        spec.agentSessions > 0
+          ? await createAgentMembers(
+              spec.agentSessions,
+              new Set(spec.members.map((m) => m.name)),
+              opencode,
+              fetchFn,
+            )
+          : { members: [] as Member[], ids: [] as string[] };
+      const fullSpec = { ...spec, members: [...spec.members, ...generated] };
+      let app: AppConfig;
+      try {
+        app = createRoomWithId(env.configPath, fullSpec);
+        reconcile(env, app);
+      } catch (error) {
+        await rollbackAgentSessions(createdIds, opencode, fetchFn);
+        if (error instanceof Error && error.message.includes("群聊 id 已存在")) {
+          throw new HttpError(409, error.message);
+        }
+        throw error;
+      }
       const runtime = env.runtimes.find((r) => r.id === spec.id)!;
       sendJson(res, 201, roomInfo(runtime));
       return;

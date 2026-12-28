@@ -83,7 +83,7 @@ type ServerEvent =
 
 | 方法 | 路径 | 请求体 | 响应 | 说明 |
 |---|---|---|---|---|
-| POST | `/api/rooms` | `{ id, name, members: Member[], maxTurns?, contextHistoryCount? }` | `201 RoomInfo` | 原子持久化 `group.json` + `reconcile` 生效；`id` 非法/成员类型非法等 → 400；**`id` 已存在或 `sessionId` 已被其他房间占用 → 409**；成员名/会话在请求内重复 → 400 |
+| POST | `/api/rooms` | `{ id, name, members: Member[], agentSessions?, maxTurns?, contextHistoryCount? }` | `201 RoomInfo` | 原子持久化 `group.json` + `reconcile` 生效；`agentSessions`（0–4，默认 0）让 Node 调 OpenCode `POST /api/session` 按需新建 `agent-1..N` 会话并钉 `opencode.model`，失败则回滚已建会话并返回 502；**先判 `id` 冲突（409）再建会话**，避免孤儿会话；`id`/成员类型/`agentSessions` 非法或与显式成员名冲突 → 400；`sessionId` 已被其他房间占用 → 409 |
 | GET / PUT | `/api/room/:id/memory` | GET 无；PUT `{ notes: Array<{ text: string, from?: string }> }` | `MemoryNote[]`（`{ id, ts, from, text }`） | 把 JavaWeb MySQL 中的**项目知识库**投影为房间共享记忆（PUT 为全量替换，`from` 缺省用人类成员名/`you`，空 `text` → 400，未知房间 → 404）；现有 `addressing.ts` 会把 `Memory.render()` 自动附在每轮信封里，Agent 无需重复科普项目 |
 
 > 若 W2 先不扩接口，也可由 JavaWeb 写 `group.json` 后调 `/reload`、用 `/memory add` 逐条投影；但并发下易丢失更新，仅作临时方案。
