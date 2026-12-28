@@ -232,6 +232,8 @@ export async function startWebServer(
     string,
     { messages: number; notices: number; retracted: Set<string> }
   >();
+  /** 每个房间的状态签名：只在成员状态真的变化时广播，不每 tick 刷屏。 */
+  const statusSignatures = new Map<string, string>();
   let signature = "";
 
   const broadcast = (payload: ServerEvent): void => {
@@ -299,6 +301,13 @@ export async function startWebServer(
           cursor.retracted.add(message.id);
           broadcast({ type: "retract", roomId: runtime.id, id: message.id });
         }
+      }
+
+      const statuses = runtime.hub.memberStatuses();
+      const statusSig = JSON.stringify(statuses);
+      if (statusSignatures.get(runtime.id) !== statusSig) {
+        statusSignatures.set(runtime.id, statusSig);
+        broadcast({ type: "status", roomId: runtime.id, statuses });
       }
     }
 
@@ -399,6 +408,7 @@ export async function startWebServer(
             memberInfo(m, target, titles),
           ),
           pendingQuestion: target.hub.pendingQuestion,
+          memberStatuses: target.hub.memberStatuses(),
           budget: target.hub.budget.state(),
           messages: target.history.all(),
         });

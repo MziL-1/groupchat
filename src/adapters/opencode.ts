@@ -1,6 +1,6 @@
 import type { Member, ModelRef } from "../types.js";
 import type { GroupMessage } from "../history.js";
-import type { GroupAdapter } from "./adapter.js";
+import type {GroupAdapter, MemberStatus } from "./adapter.js";
 import { rememberBounded } from "./dedup.js";
 import {
   formReplyBody,
@@ -202,6 +202,8 @@ export class OpenCodeAdapter implements GroupAdapter {
   private readonly answeredForms = new Set<string>();
   /** Live executions: sid → last SSE activity ms (drives the stuck watchdog). */
   private readonly lastActivity = new Map<string, number>();
+  /** Last SSE activity per roster session, kept after execution ends (for UI status). */
+  private readonly lastSeen = new Map<string, number>();
   /** Sessions already warned as stuck in the current execution episode. */
   private readonly stuckWarned = new Set<string>();
   private watchdogTimer: ReturnType<typeof setInterval> | null = null;
@@ -249,6 +251,29 @@ export class OpenCodeAdapter implements GroupAdapter {
     for (const member of opts.members) {
       if (member.sessionId) this.bySession.set(member.sessionId, member);
     }
+  }
+
+  /**
+   * Expose this member's session execution state for the room's status line.
+   * `lastActivity` is present only while an execution is live, so `stuck` is
+   * derived from it (exempt while a question form waits on the human).
+   */
+  status(member: Member): MemberStatus {
+    const sid = member.sessionId;
+    if (!sid) {
+      return { executing: false, lastActiveAt: null, stuck: false, awaitingAnswer: false };
+    }
+    const active = this.lastActivity.get(sid);
+    const awaitingAnswer = this.questionForms.has(sid);
+    return {
+      executing: active !== undefined,
+      lastActiveAt: this.lastSeen.get(sid) ?? active ?? null,
+      stuck:
+        active !== undefined &&
+        !awaitingAnswer &&
+        Date.now() - active >= this.stuckMs,
+      awaitingAnswer,
+    };
   }
 
   onReply(cb: (memberName: string, text: string) => void): void {
@@ -372,6 +397,7 @@ export class OpenCodeAdapter implements GroupAdapter {
       this.watchdogTimer = null;
     }
     this.lastActivity.clear();
+    this.lastSeen.clear();
     this.stuckWarned.clear();
     this.replies.clear();
   }
@@ -769,6 +795,10 @@ export class OpenCodeAdapter implements GroupAdapter {
     if (!sid) return;
     const member = this.bySession.get(sid);
     if (!member) return; // 非名册会话：忽略
+
+    // Keep the last-seen timestamp even after the execution ends, so the
+    // status line can show how long the member has been idle.
+    this.lastSeen.set(sid, Date.now());
 
     // Stuck watchdog bookkeeping: track only while an execution is live.
     if (type === "session.execution.started" || type === "session.step.started") {

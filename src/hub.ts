@@ -6,9 +6,20 @@ import { detectLoop, WINDOW_CAP, type LoopEntry } from "./loopGuard.js";
 import type { Memory } from "./memory.js";
 import { RoundBudget } from "./rounds.js";
 import type { GroupConfig, Member, ModelRef } from "./types.js";
+import { pickPrimaryStatus, type MemberStatus } from "./web/memberStatus.js";
 
 /** Notices are ephemeral — only the tail of this many entries is kept. */
 const NOTICE_CAP = 500;
+
+/** `12s 前活动` / `3m 前活动` / `2h 前活动`；从未活动为空串。 */
+function formatAgo(ts: number | null, now: number): string {
+  if (ts === null) return "";
+  const sec = Math.max(0, Math.round((now - ts) / 1000));
+  if (sec < 60) return `${sec}s 前活动`;
+  const min = Math.floor(sec / 60);
+  if (min < 60) return `${min}m 前活动`;
+  return `${Math.floor(min / 60)}h 前活动`;
+}
 
 /**
  * Leading round echo a reply may carry (B): `[R3] @b …` or `@b [R3] …`.
@@ -501,6 +512,49 @@ this.budget.openRound();
   /** 循环熔断是否正在拦投递（`/status`、测试用）。 */
   get loopGuardPaused(): boolean {
     return this.loopPaused;
+  }
+
+  /**
+   * 每个 agent 成员的当前状态：与前端共用 `MemberStatus` 形状与优先级
+   * （卡住 > 等你回答 > 等回复 > 执行中 > 空闲），人类成员不在结果里。
+   */
+  memberStatuses(): Record<string, MemberStatus> {
+    const now = Date.now();
+    const out: Record<string, MemberStatus> = {};
+    for (const member of this.cfg_.members) {
+      if (member.type === "human") continue;
+      const adapterStatus = this.adapters[member.name]?.status?.(member) ?? null;
+      const lastActiveAt = adapterStatus?.lastActiveAt ?? null;
+      const ago = formatAgo(lastActiveAt, now);
+      const waiting = this.awaiting.get(member.name);
+      const candidates: MemberStatus[] = [];
+      if (adapterStatus?.stuck) {
+        const sec =
+          lastActiveAt === null
+            ? 0
+            : Math.max(0, Math.round((now - lastActiveAt) / 1000));
+        candidates.push({ kind: "stuck", detail: `${sec}s 无进展` });
+      }
+      if (
+        adapterStatus?.awaitingAnswer ||
+        this.pendingQuestionMember === member.name
+      ) {
+        candidates.push({ kind: "awaiting_answer", detail: ago });
+      }
+      if (waiting !== undefined) {
+        candidates.push({
+          kind: "awaiting_reply",
+          detail: `已 ${Math.max(0, this.roundNo - waiting)} 轮`,
+        });
+      }
+      if (adapterStatus?.executing) {
+        candidates.push({ kind: "running", detail: ago });
+      }
+      candidates.push({ kind: "idle", detail: ago });
+      const picked = pickPrimaryStatus(candidates);
+      if (picked) out[member.name] = picked;
+    }
+    return out;
   }
 
   /**

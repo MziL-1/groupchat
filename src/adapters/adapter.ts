@@ -11,6 +11,18 @@ import type { GroupMessage } from "../history.js";
  * Adapters that cannot observe that (CLI spawners) simply never
  * implement it.
  */
+/** 一个成员当前的会话执行状态（供右栏状态行渲染）。 */
+export interface MemberStatus {
+  /** 是否有正在进行的执行。 */
+  executing: boolean;
+  /** 最近一次会话活动时间戳（epoch ms）；从未活动为 null。 */
+  lastActiveAt: number | null;
+  /** 执行在途且超过无进展阈值（可能卡住）。 */
+  stuck: boolean;
+  /** 有等待人类回答的 question 表单。 */
+  awaitingAnswer: boolean;
+}
+
 export interface GroupAdapter {
   start(): Promise<void>;
   stop(): Promise<void>;
@@ -47,6 +59,8 @@ export interface GroupAdapter {
    * `model` 为 `null` 表示回到配置/工具默认模型。
    */
   setModel?(member: Member, model: ModelRef | null): void;
+  /** 当前会话执行状态（可选能力：不支持的适配器视为无活动）。 */
+  status?(member: Member): MemberStatus | null;
   /**
    * 把群里的回答回投给该成员正在等待的 `question` 工具提问。
    * 返回 false 表示当前没有待答提问；不支持的适配器（dsh/codex）不实现。
